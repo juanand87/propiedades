@@ -165,6 +165,7 @@ export function ManagedProperties({ root }: { root: string }) {
   const [loading, setLoading] = useState(true),
     [error, setError] = useState(""),
     [notice, setNotice] = useState("");
+  const [directPublication, setDirectPublication] = useState(false);
   const [revision, refresh] = useState(0),
     [busyId, setBusyId] = useState<string | null>(null),
     [target, setTarget] = useState<ManagedProperty | null>(null);
@@ -182,7 +183,7 @@ export function ManagedProperties({ root }: { root: string }) {
       setLoading(true);
       setError("");
       try {
-        const [list, stats] = await Promise.all([
+        const [list, stats, allowance] = await Promise.all([
           request(
             `/manage/properties?insights=1&page=${page}&status=${status}&search=${encodeURIComponent(query)}`,
             { signal: controller.signal },
@@ -190,6 +191,9 @@ export function ManagedProperties({ root }: { root: string }) {
           request("/manage/stats", {
             signal: controller.signal,
           }) as Promise<Summary>,
+          request("/me/publication-allowance", {
+            signal: controller.signal,
+          }) as Promise<{ direct_publication?: boolean }>,
         ]);
         if (!controller.signal.aborted) {
           if (page > Math.max(1, list.pages)) {
@@ -198,6 +202,7 @@ export function ManagedProperties({ root }: { root: string }) {
           }
           setData(list);
           setSummary(stats);
+          setDirectPublication(allowance.direct_publication === true);
         }
       } catch (e) {
         if (!controller.signal.aborted) {
@@ -490,17 +495,29 @@ export function ManagedProperties({ root }: { root: string }) {
                       ? "Completar datos"
                       : "Editar propiedad"}
                   </Link>
-                  {editable && !missing.length && (
-                    <button
-                      disabled={disabled}
-                      className={styles.primary}
-                      onClick={() =>
-                        void action(p, { status: "pending_review" })
-                      }
-                    >
-                      {busyId === p.id ? "Guardando…" : "Enviar a revisión"}
-                    </button>
-                  )}
+                  {(editable ||
+                    (!admin &&
+                      directPublication &&
+                      p.publication_status === "pending_review")) &&
+                    !missing.length && (
+                      <button
+                        disabled={disabled}
+                        className={styles.primary}
+                        onClick={() =>
+                          void action(p, {
+                            status: directPublication
+                              ? "published"
+                              : "pending_review",
+                          })
+                        }
+                      >
+                        {busyId === p.id
+                          ? "Guardando…"
+                          : directPublication
+                            ? "Publicar ahora"
+                            : "Enviar a revisión"}
+                      </button>
+                    )}
                   {p.publication_status === "published" && (
                     <>
                       <Link
@@ -659,22 +676,31 @@ export function ManagedProperties({ root }: { root: string }) {
                         <strong>
                           {missing.length
                             ? "Completa tu publicación."
-                            : "Lista para enviar a revisión."}
+                            : directPublication
+                              ? "Lista para publicar."
+                              : "Lista para enviar a revisión."}
                         </strong>{" "}
                         {missing.length
                           ? `Falta: ${missing.join(", ")}.`
-                          : p.publication_status === "paused"
-                            ? "Tu propiedad está pausada. Envíala a revisión para volver a publicarla."
-                            : "Revisa los datos y envíala cuando quieras publicarla."}
+                          : directPublication
+                            ? "Tu cuenta está autorizada. Revisa los datos y presiona Publicar ahora cuando esté lista."
+                            : p.publication_status === "paused"
+                              ? "Tu propiedad está pausada. Envíala a revisión para volver a publicarla."
+                              : "Revisa los datos y envíala cuando quieras publicarla."}
                       </p>
                     </>
                   ) : p.publication_status === "pending_review" ? (
                     <>
                       <Clock3 size={18} />
                       <p>
-                        <strong>Pendiente de aprobación.</strong> La propiedad y
-                        el video preparado para publicarse con ella aparecerán
-                        al aprobarla.
+                        <strong>
+                          {directPublication && !admin
+                            ? "Puedes publicarla directamente."
+                            : "Pendiente de aprobación."}
+                        </strong>{" "}
+                        {directPublication && !admin
+                          ? "Tu cuenta está autorizada. Revisa los datos y presiona Publicar ahora."
+                          : "La propiedad y el video preparado para publicarse con ella aparecerán al aprobarla."}
                       </p>
                     </>
                   ) : (

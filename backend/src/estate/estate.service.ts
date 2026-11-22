@@ -19,6 +19,7 @@ import { VideoStorageService } from './video-storage.service';
 import { ConfigService } from '@nestjs/config';
 import { ReviewMailService } from './review-mail.service';
 import { PropertyVideoPublicationService } from './property-video-publication.service';
+import { PublicationPermissionsService } from './publication-permissions.service';
 import * as bcrypt from 'bcrypt';
 import sharp from 'sharp';
 import { DEMO_ADVERTISER_ID } from './demo-properties';
@@ -107,6 +108,7 @@ export class EstateService {
     @Optional() private config?: ConfigService,
     @Optional() private reviewMail?: ReviewMailService,
     @Optional() private videoPublication?: PropertyVideoPublicationService,
+    @Optional() private publicationPermissions?: PublicationPermissionsService,
   ) {}
   private attempts = new Map<string, { n: number; reset: number }>();
   get onboardingEnabled() {
@@ -163,6 +165,7 @@ export class EstateService {
           )
         : [{ n: 0 }];
     return {
+      direct_publication: isAdmin(u) || (await this.publicationPermissions?.allowed(u.id)) === true,
       used: Number(row.n),
       video_used: Number(videoUsage.n),
       plan: plan.plan,
@@ -286,6 +289,7 @@ export class EstateService {
           ? 'seller'
           : null;
     }
+    u.direct_publication = isAdmin(u) || (await this.publicationPermissions?.allowed(u.id)) === true;
     return u;
   }
   async login(body: any, ip: string, panel = false) {
@@ -954,6 +958,23 @@ export class EstateService {
         ? uuid(b.advertiser_id)
         : this.publisher(u);
     return this.db.transaction(async (manager) => {
+      const draftId = !id && b.editor_draft_id ? uuid(b.editor_draft_id) : null;
+      if (draftId) {
+        await manager.query('SELECT id FROM users WHERE id=? FOR UPDATE', [u.id]);
+        const [draft] = await manager.query<{ user_id: string; property_id: string | null; revision: number; discarded_at: string | null }[]>(
+          'SELECT user_id,property_id,revision,discarded_at FROM estate_property_editor_drafts WHERE id=? FOR UPDATE', [draftId],
+        );
+        if (draft && draft.user_id !== u.id) throw new NotFoundException('Borrador no encontrado.');
+        if (draft?.property_id) {
+          const [existing] = await manager.query<{ advertiser_id: string }[]>('SELECT advertiser_id FROM properties WHERE id=?', [draft.property_id]);
+          if (!existing) throw new NotFoundException('La propiedad ya no está disponible.');
+          ownership(u, existing.advertiser_id);
+          return { id: draft.property_id };
+        }
+        if (draft?.discarded_at || !Number.isSafeInteger(b.editor_draft_revision) || Number(b.editor_draft_revision) !== Number(draft?.revision || 0))
+          throw new ConflictException('El borrador cambió. Recupéralo antes de guardar la propiedad.');
+        if (!draft) await manager.query('INSERT INTO estate_property_editor_drafts(id,user_id,payload_json) VALUES (?,?,?)', [draftId, u.id, JSON.stringify({form:{},images:[],amenities:[]})]);
+      }
       if (!id && !isAdmin(u)) {
         await manager.query('SELECT id FROM users WHERE id=? FOR UPDATE', [
           u.id,
@@ -1126,10 +1147,11 @@ export class EstateService {
         );
         row = { publication_status: 'draft' };
       }
+      const directEditing = !isAdmin(u) && (await this.publicationPermissions?.allowed(u.id, manager)) === true;
       const next = ['published', 'pending_review'].includes(
         row.publication_status,
       )
-        ? 'pending_review'
+        ? directEditing ? 'paused' : 'pending_review'
         : row.publication_status;
       await manager.query(
         `UPDATE properties SET ${Object.keys(data)
@@ -1216,8 +1238,9 @@ export class EstateService {
           u.id,
           row.publication_status,
           next,
-          'Edición enviada nuevamente a revisión.',
+          next === 'paused' ? 'Edición guardada. Pendiente de publicación directa por su propietario.' : 'Edición enviada nuevamente a revisión.',
         );
+      if (draftId) await manager.query('UPDATE estate_property_editor_drafts SET property_id=?,revision=revision+1,updated_at=UTC_TIMESTAMP(3) WHERE id=? AND user_id=?', [id, draftId, u.id]);
       return { id };
     });
   }
@@ -1250,7 +1273,7 @@ export class EstateService {
         );
       if (!isAdmin(u) && u.advertiser_status === 'suspended')
         throw new ForbiddenException();
-      const next = choice(b.status, [
+      let next = choice(b.status, [
         'draft',
         'pending_review',
         'published',
@@ -1258,7 +1281,9 @@ export class EstateService {
         'rejected',
         'archived',
       ]);
-      transition(p.publication_status, next, u);
+      const direct = !isAdmin(u) && (await this.publicationPermissions?.allowed(u.id, m)) === true;
+      if (direct && next === 'pending_review') next = 'published';
+      if (!(direct && next === 'published' && ['draft','pending_review','paused','rejected'].includes(p.publication_status))) transition(p.publication_status, next, u);
       if (['pending_review', 'published'].includes(next)) {
         const [media] = await m.query(
           'SELECT COUNT(*) n FROM property_media WHERE property_id=?',
@@ -1759,12 +1784,17 @@ export class EstateService {
   }
   async users(u: Actor) {
     admin(u);
+    const permissions = (await this.publicationPermissions?.available()) === true;
     return this.db.query(
-      "SELECT u.id,u.email,u.firstName,u.lastName,u.role,u.isActive,u.createdAt,COALESCE(m.plan,'free') membership_plan FROM users u LEFT JOIN estate_user_memberships m ON m.user_id=CONVERT(u.id USING utf8mb4) COLLATE utf8mb4_unicode_ci ORDER BY u.createdAt DESC LIMIT 500",
+      `SELECT u.id,u.email,u.firstName,u.lastName,u.role,u.isActive,u.createdAt,COALESCE(m.plan,'free') membership_plan,${permissions ? 'COALESCE(pp.direct_publication,0)' : '0'} direct_publication FROM users u LEFT JOIN estate_user_memberships m ON m.user_id=CONVERT(u.id USING utf8mb4) COLLATE utf8mb4_unicode_ci ${permissions ? 'LEFT JOIN estate_user_publication_permissions pp ON pp.user_id=CONVERT(u.id USING utf8mb4) COLLATE utf8mb4_unicode_ci' : ''} ORDER BY u.createdAt DESC LIMIT 500`,
     );
   }
   async updateUser(u: Actor, id: string, b: any) {
     admin(u);
+    if (b.direct_publication !== undefined) {
+      if (!this.publicationPermissions) throw new BadRequestException('Permisos de publicación no disponibles.');
+      return this.publicationPermissions.set(u, id, b.direct_publication);
+    }
     if (b.membership_plan !== undefined) {
       const plan = choice(b.membership_plan, ['free', 'basic', 'pro']);
       await this.db.transaction(async (tx) => {

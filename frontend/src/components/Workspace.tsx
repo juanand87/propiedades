@@ -2,7 +2,7 @@
 import { formatClpInput, parseClpInput } from "@/lib/clp";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -34,6 +34,9 @@ import { VisitsAgenda } from "./VisitsAgenda";
 import { ModerationAdmin } from "./ModerationAdmin";
 import { MailAdmin } from "./MailAdmin";
 import { ManagedProperties } from "./ManagedProperties";
+import { editorPayload, DraftPayload } from "@/lib/property-editor-draft";
+import { usePropertyEditorDraft } from "./usePropertyEditorDraft";
+import { PropertyDraftStatus } from "./PropertyDraftStatus";
 
 function useLoad(path: string) {
   const [data, setData] = useState<any>(null),
@@ -192,6 +195,7 @@ export function Workspace({ path }: { path: string[] }) {
         {section === "propiedades" ? (
           path[2] === "nueva" || path[3] === "editar" ? (
             <PropertyEditor
+              key={path[2]}
               root={root}
               id={path[2] === "nueva" ? undefined : path[2]}
             />
@@ -348,6 +352,25 @@ function PropertyEditor({ root, id }: { root: string; id?: string }) {
     [library, setLibrary] = useState<any[] | null>(null),
     [advertisers, setAdvertisers] = useState<any[]>([]),
     [history, setHistory] = useState<any[]>([]);
+  const restoreDraft = useCallback((payload: DraftPayload) => {
+    setForm({
+      type_id: "house",
+      price_unit: "CLP",
+      expense_unit: "CLP",
+      contributions_period: "quarterly",
+      condition_type: "unknown",
+      show_exact_address: false,
+      ...payload.form,
+    });
+    setImages(payload.images);
+    setAmenities(payload.amenities);
+  }, []);
+  const draft = usePropertyEditorDraft({
+    owner: user.id,
+    enabled: !id,
+    payload: editorPayload(form, images, amenities),
+    restore: restoreDraft,
+  });
   useEffect(() => {
     if (id) {
       request("/manage/properties/" + id)
@@ -440,14 +463,25 @@ function PropertyEditor({ root, id }: { root: string; id?: string }) {
     setError("");
     setSaved("");
     try {
+      const draftIdentity = !id
+        ? await draft.flush(editorPayload(form, images, amenities))
+        : {};
       const r = await send(
         id ? "/manage/properties/" + id : "/manage/properties",
-        { ...form, amenity_ids: amenities, media_ids: images.map((m) => m.id) },
+        {
+          ...form,
+          ...draftIdentity,
+          amenity_ids: amenities,
+          media_ids: images.map((m) => m.id),
+        },
         id ? "PATCH" : "POST",
       );
+      if (!id) draft.complete();
       router.push(`${root}/propiedades/${r.id}/editar`);
       setSaved(
-        "Propiedad guardada. Puedes enviarla a revisión desde el listado.",
+        allowance.data?.direct_publication
+          ? "Borrador guardado. Puedes publicarlo directamente desde Mis propiedades."
+          : "Propiedad guardada. Puedes enviarla a revisión desde el listado.",
       );
       if (id) {
         const p = await request("/manage/properties/" + id);
@@ -464,14 +498,6 @@ function PropertyEditor({ root, id }: { root: string; id?: string }) {
       setBusy(false);
     }
   };
-  if (!id && allowance.data?.can_create === false)
-    return (
-      <section className="panel-card">
-        <h2>Membresía para publicar otra propiedad</h2>
-        <p>{allowance.data.message}</p>
-        <Link href={`${root}/propiedades`}>Volver a mis propiedades</Link>
-      </section>
-    );
   return (
     <>
       {!id && allowance.data?.free_limit === 1 && (
@@ -481,6 +507,11 @@ function PropertyEditor({ root, id }: { root: string; id?: string }) {
         <div className="panel-card">
           <h2>Membresía para publicar otra propiedad</h2>
           <p>{allowance.data.message}</p>
+          <p>
+            Puedes preparar y recuperar este borrador sin ocupar otra propiedad
+            de tu plan. Para convertirlo en propiedad necesitas un cupo
+            disponible.
+          </p>
           <Link href={`${root}/propiedades`}>Volver a mis propiedades</Link>
         </div>
       ) : null}
@@ -500,349 +531,380 @@ function PropertyEditor({ root, id }: { root: string; id?: string }) {
         )}
       </div>
       <Notice error={error} success={saved} />
+      {!id && <PropertyDraftStatus draft={draft} root={root} />}
+      {allowance.data?.direct_publication && (
+        <div className="notice">
+          Tu cuenta está autorizada para publicar sin revisión. Guardar conserva
+          el borrador; tú decides cuándo publicarlo.
+        </div>
+      )}
       {form.publication_status === "published" && (
         <div className="notice">
-          Al guardar, esta publicación volverá a revisión y dejará de mostrarse
-          hasta su aprobación.
+          {allowance.data?.direct_publication && user.role !== "admin"
+            ? "Al guardar los cambios, la publicación quedará pausada. Podrás publicarla directamente desde Mis propiedades."
+            : "Al guardar, esta publicación volverá a revisión y dejará de mostrarse hasta su aprobación."}
         </div>
       )}
       <form onSubmit={save} className="property-editor">
-        <section className="panel-card">
-          <h2>01 · Lo esencial</h2>
-          <PropertyDictation
-            form={{
-              ...form,
-              ...Object.fromEntries(
-                catalog.amenities.map((a: any) => [
-                  "amenity:" + a.id,
-                  String(amenities.includes(a.id)),
-                ]),
-              ),
-            }}
-            catalog={catalog}
-            onApply={(patch) => {
-              setForm((previous: any) => ({
-                ...previous,
+        <fieldset
+          disabled={busy || (!id && !draft.ready)}
+          style={{
+            border: 0,
+            padding: 0,
+            margin: 0,
+            minWidth: 0,
+            display: "grid",
+            gap: 24,
+          }}
+        >
+          <section className="panel-card">
+            <h2>01 · Lo esencial</h2>
+            <PropertyDictation
+              form={{
+                ...form,
                 ...Object.fromEntries(
-                  Object.entries(patch).filter(
-                    ([key]) => !key.startsWith("amenity:"),
-                  ),
+                  catalog.amenities.map((a: any) => [
+                    "amenity:" + a.id,
+                    String(amenities.includes(a.id)),
+                  ]),
                 ),
-              }));
-              setAmenities((previous) => {
-                const next = new Set(previous);
-                for (const a of catalog.amenities) {
-                  const v = patch["amenity:" + a.id];
-                  if (v === "true") next.add(a.id);
-                  else if (v === "false") next.delete(a.id);
-                }
-                return [...next];
-              });
-            }}
-          />
-          <p>Puedes guardar un borrador incompleto y retomarlo más adelante.</p>
-          {user.role === "admin" &&
-            !id &&
-            select(
-              "advertiser_id",
-              "Cuenta anunciante",
-              advertisers,
-              "id",
-              "display_name",
-            )}
-          <label>
-            Título de la propiedad
-            <input
-              maxLength={180}
-              value={form.title || ""}
-              onChange={(e) => set("title", e.target.value)}
-              placeholder="Casa con jardín en una ubicación privilegiada"
+              }}
+              catalog={catalog}
+              onApply={(patch) => {
+                setForm((previous: any) => ({
+                  ...previous,
+                  ...Object.fromEntries(
+                    Object.entries(patch).filter(
+                      ([key]) => !key.startsWith("amenity:"),
+                    ),
+                  ),
+                }));
+                setAmenities((previous) => {
+                  const next = new Set(previous);
+                  for (const a of catalog.amenities) {
+                    const v = patch["amenity:" + a.id];
+                    if (v === "true") next.add(a.id);
+                    else if (v === "false") next.delete(a.id);
+                  }
+                  return [...next];
+                });
+              }}
             />
-          </label>
-          <div className="form-grid">
-            {select(
-              "type_id",
-              "Tipo de propiedad",
-              catalog.types.filter((t: any) => t.active),
-            )}
+            <p>
+              Puedes guardar un borrador incompleto y retomarlo más adelante.
+            </p>
+            {user.role === "admin" &&
+              !id &&
+              select(
+                "advertiser_id",
+                "Cuenta anunciante",
+                advertisers,
+                "id",
+                "display_name",
+              )}
             <label>
-              Operación
-              <select
-                value={form.operation_type || "sale"}
-                onChange={(e) => set("operation_type", e.target.value)}
-              >
-                <option value="sale">Venta</option>
-                <option value="rent">Arriendo</option>
-              </select>
-            </label>
-          </div>
-          <label>
-            Resumen
-            <input
-              maxLength={400}
-              value={form.summary || ""}
-              onChange={(e) => set("summary", e.target.value)}
-            />
-          </label>
-          <label>
-            Descripción
-            <textarea
-              rows={7}
-              maxLength={30000}
-              value={form.description || ""}
-              onChange={(e) => set("description", e.target.value)}
-              placeholder="Cuéntanos cómo es vivir aquí, su distribución y qué hace especial a esta propiedad."
-            />
-          </label>
-        </section>
-        <section className="panel-card">
-          <h2>02 · Ubicación y privacidad</h2>
-          <div className="form-grid">
-            {select("region_id", "Región", catalog.regions)}
-            {select(
-              "commune_id",
-              "Comuna",
-              catalog.communes.filter(
-                (c: any) => String(c.region_id) === String(form.region_id),
-              ),
-            )}
-          </div>
-          <label>
-            Sector o barrio
-            <input
-              maxLength={120}
-              value={form.neighborhood || ""}
-              onChange={(e) => set("neighborhood", e.target.value)}
-            />
-          </label>
-          <label>
-            Dirección exacta
-            <input
-              maxLength={255}
-              value={form.address || ""}
-              onChange={(e) => set("address", e.target.value)}
-            />
-          </label>
-          <label className="check-label">
-            <input
-              type="checkbox"
-              checked={!!form.show_exact_address}
-              onChange={(e) => set("show_exact_address", e.target.checked)}
-            />
-            Mostrar dirección y coordenadas exactas en la ficha pública
-          </label>
-          <small>
-            Sin esta autorización, la API pública solo entrega comuna y sector.
-          </small>
-          <div className="form-grid">
-            <label>
-              Latitud (opcional)
+              Título de la propiedad
               <input
-                type="number"
-                step="any"
-                min="-90"
-                max="90"
-                value={form.latitude || ""}
-                onChange={(e) => set("latitude", e.target.value)}
+                maxLength={180}
+                value={form.title || ""}
+                onChange={(e) => set("title", e.target.value)}
+                placeholder="Casa con jardín en una ubicación privilegiada"
+              />
+            </label>
+            <div className="form-grid">
+              {select(
+                "type_id",
+                "Tipo de propiedad",
+                catalog.types.filter((t: any) => t.active),
+              )}
+              <label>
+                Operación
+                <select
+                  value={form.operation_type || "sale"}
+                  onChange={(e) => set("operation_type", e.target.value)}
+                >
+                  <option value="sale">Venta</option>
+                  <option value="rent">Arriendo</option>
+                </select>
+              </label>
+            </div>
+            <label>
+              Resumen
+              <input
+                maxLength={400}
+                value={form.summary || ""}
+                onChange={(e) => set("summary", e.target.value)}
               />
             </label>
             <label>
-              Longitud (opcional)
-              <input
-                type="number"
-                step="any"
-                min="-180"
-                max="180"
-                value={form.longitude || ""}
-                onChange={(e) => set("longitude", e.target.value)}
+              Descripción
+              <textarea
+                rows={7}
+                maxLength={30000}
+                value={form.description || ""}
+                onChange={(e) => set("description", e.target.value)}
+                placeholder="Cuéntanos cómo es vivir aquí, su distribución y qué hace especial a esta propiedad."
               />
             </label>
-          </div>
-        </section>
-        <section className="panel-card">
-          <h2>03 · Precio y superficies</h2>
-          <div className="form-grid">
-            {number("price_amount")}
-            {select("price_unit", "Unidad del precio", [
-              { id: "CLP", name: "Pesos chilenos (CLP)" },
-              { id: "UF", name: "Unidad de Fomento (UF)" },
-            ])}
-            {!land && number("built_area")}
-            {!land && number("usable_area")}
-            {number("land_area")}
-          </div>
-          <small>
-            Los precios en UF y CLP se muestran y filtran por separado.
-          </small>
-        </section>
-        <section className="panel-card">
-          <h2>04 · Características</h2>
-          <div className="form-grid">
-            {(!land
-              ? [
-                  "bedrooms",
-                  "bathrooms",
-                  "parking",
-                  "storage_rooms",
-                  "construction_year",
-                  "floors",
-                  ...(form.type_id === "apartment" ? ["floor_number"] : []),
-                ]
-              : ["parking"]
-            ).map(number)}
-            {select("condition_type", "Estado", [
-              { id: "unknown", name: "Sin especificar" },
-              { id: "new", name: "Nueva" },
-              { id: "used", name: "Usada" },
-              { id: "renovated", name: "Remodelada" },
-              { id: "project", name: "En proyecto" },
-            ])}
-          </div>
-          <div className="amenity-grid">
-            {catalog.amenities
-              .filter((a: any) => a.active)
-              .map((a: any) => (
-                <label className="check-label" key={a.id}>
-                  <input
-                    type="checkbox"
-                    checked={amenities.includes(a.id)}
-                    onChange={(e) =>
-                      setAmenities(
-                        e.target.checked
-                          ? [...amenities, a.id]
-                          : amenities.filter((k) => k !== a.id),
-                      )
-                    }
-                  />
-                  {a.name}
-                </label>
-              ))}
-          </div>
-          <div className="form-grid">
-            {number("common_expenses")}
-            {number("contributions")}
-            {select("expense_unit", "Unidad de gastos", [
-              { id: "CLP", name: "CLP" },
-              { id: "UF", name: "UF" },
-            ])}
-            {select("contributions_period", "Periodicidad de contribuciones", [
-              { id: "monthly", name: "Mensual" },
-              { id: "quarterly", name: "Trimestral" },
-              { id: "yearly", name: "Anual" },
-            ])}
-          </div>
-        </section>
-        <section className="panel-card">
-          <h2>05 · Fotografías</h2>
-          <p>
-            La primera imagen es la portada. Hasta 20 fotografías propias; JPG,
-            PNG o WebP de hasta 8 MB cada una.
-          </p>
-          <div className="upload-actions">
-            <label className="button outline">
-              Subir fotografías
+          </section>
+          <section className="panel-card">
+            <h2>02 · Ubicación y privacidad</h2>
+            <div className="form-grid">
+              {select("region_id", "Región", catalog.regions)}
+              {select(
+                "commune_id",
+                "Comuna",
+                catalog.communes.filter(
+                  (c: any) => String(c.region_id) === String(form.region_id),
+                ),
+              )}
+            </div>
+            <label>
+              Sector o barrio
               <input
-                className="file-input"
-                type="file"
-                multiple
-                accept="image/jpeg,image/png,image/webp"
-                disabled={busy}
-                onChange={async (e) => {
-                  const files = Array.from(e.target.files || []);
-                  e.target.value = "";
-                  setBusy(true);
-                  setError("");
-                  try {
-                    if (files.length + images.length > 20)
-                      throw new Error("Máximo 20 fotografías.");
-                    const added: any[] = [];
-                    for (const file of files) {
-                      const fd = new FormData();
-                      fd.set("file", file);
-                      added.push(
-                        await request("/manage/media", {
+                maxLength={120}
+                value={form.neighborhood || ""}
+                onChange={(e) => set("neighborhood", e.target.value)}
+              />
+            </label>
+            <label>
+              Dirección exacta
+              <input
+                maxLength={255}
+                value={form.address || ""}
+                onChange={(e) => set("address", e.target.value)}
+              />
+            </label>
+            <label className="check-label">
+              <input
+                type="checkbox"
+                checked={!!form.show_exact_address}
+                onChange={(e) => set("show_exact_address", e.target.checked)}
+              />
+              Mostrar dirección y coordenadas exactas en la ficha pública
+            </label>
+            <small>
+              Sin esta autorización, la API pública solo entrega comuna y
+              sector.
+            </small>
+            <div className="form-grid">
+              <label>
+                Latitud (opcional)
+                <input
+                  type="number"
+                  step="any"
+                  min="-90"
+                  max="90"
+                  value={form.latitude || ""}
+                  onChange={(e) => set("latitude", e.target.value)}
+                />
+              </label>
+              <label>
+                Longitud (opcional)
+                <input
+                  type="number"
+                  step="any"
+                  min="-180"
+                  max="180"
+                  value={form.longitude || ""}
+                  onChange={(e) => set("longitude", e.target.value)}
+                />
+              </label>
+            </div>
+          </section>
+          <section className="panel-card">
+            <h2>03 · Precio y superficies</h2>
+            <div className="form-grid">
+              {number("price_amount")}
+              {select("price_unit", "Unidad del precio", [
+                { id: "CLP", name: "Pesos chilenos (CLP)" },
+                { id: "UF", name: "Unidad de Fomento (UF)" },
+              ])}
+              {!land && number("built_area")}
+              {!land && number("usable_area")}
+              {number("land_area")}
+            </div>
+            <small>
+              Los precios en UF y CLP se muestran y filtran por separado.
+            </small>
+          </section>
+          <section className="panel-card">
+            <h2>04 · Características</h2>
+            <div className="form-grid">
+              {(!land
+                ? [
+                    "bedrooms",
+                    "bathrooms",
+                    "parking",
+                    "storage_rooms",
+                    "construction_year",
+                    "floors",
+                    ...(form.type_id === "apartment" ? ["floor_number"] : []),
+                  ]
+                : ["parking"]
+              ).map(number)}
+              {select("condition_type", "Estado", [
+                { id: "unknown", name: "Sin especificar" },
+                { id: "new", name: "Nueva" },
+                { id: "used", name: "Usada" },
+                { id: "renovated", name: "Remodelada" },
+                { id: "project", name: "En proyecto" },
+              ])}
+            </div>
+            <div className="amenity-grid">
+              {catalog.amenities
+                .filter((a: any) => a.active)
+                .map((a: any) => (
+                  <label className="check-label" key={a.id}>
+                    <input
+                      type="checkbox"
+                      checked={amenities.includes(a.id)}
+                      onChange={(e) =>
+                        setAmenities(
+                          e.target.checked
+                            ? [...amenities, a.id]
+                            : amenities.filter((k) => k !== a.id),
+                        )
+                      }
+                    />
+                    {a.name}
+                  </label>
+                ))}
+            </div>
+            <div className="form-grid">
+              {number("common_expenses")}
+              {number("contributions")}
+              {select("expense_unit", "Unidad de gastos", [
+                { id: "CLP", name: "CLP" },
+                { id: "UF", name: "UF" },
+              ])}
+              {select(
+                "contributions_period",
+                "Periodicidad de contribuciones",
+                [
+                  { id: "monthly", name: "Mensual" },
+                  { id: "quarterly", name: "Trimestral" },
+                  { id: "yearly", name: "Anual" },
+                ],
+              )}
+            </div>
+          </section>
+          <section className="panel-card">
+            <h2>05 · Fotografías</h2>
+            <p>
+              La primera imagen es la portada. Hasta 20 fotografías propias;
+              JPG, PNG o WebP de hasta 8 MB cada una.
+            </p>
+            <div className="upload-actions">
+              <label className="button outline">
+                Subir fotografías
+                <input
+                  className="file-input"
+                  type="file"
+                  multiple
+                  accept="image/jpeg,image/png,image/webp"
+                  disabled={busy}
+                  onChange={async (e) => {
+                    const files = Array.from(e.target.files || []);
+                    e.target.value = "";
+                    setBusy(true);
+                    setError("");
+                    try {
+                      if (files.length + images.length > 20)
+                        throw new Error("Máximo 20 fotografías.");
+                      for (const file of files) {
+                        const fd = new FormData();
+                        fd.set("file", file);
+                        const uploaded = await request("/manage/media", {
                           method: "POST",
                           body: fd,
-                        }),
-                      );
+                        });
+                        setImages((prev) => [...prev, uploaded]);
+                      }
+                    } catch (e) {
+                      setError((e as Error).message);
+                    } finally {
+                      setBusy(false);
                     }
-                    setImages((prev) => [...prev, ...added]);
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="button outline"
+                onClick={async () => {
+                  try {
+                    setLibrary(await request("/manage/media"));
                   } catch (e) {
                     setError((e as Error).message);
-                  } finally {
-                    setBusy(false);
                   }
                 }}
-              />
-            </label>
+              >
+                Elegir de mi biblioteca
+              </button>
+            </div>
+            <div className="editor-gallery">
+              {images.map((m, i) => (
+                <div key={m.id}>
+                  <img src={assetUrl(m.url)} alt={`Fotografía ${i + 1}`} />
+                  <span>{i === 0 ? "Portada" : i + 1}</span>
+                  <div>
+                    <button
+                      type="button"
+                      disabled={i === 0}
+                      aria-label="Mover antes"
+                      onClick={() => {
+                        const copy = [...images];
+                        [copy[i - 1], copy[i]] = [copy[i], copy[i - 1]];
+                        setImages(copy);
+                      }}
+                    >
+                      <ChevronUp size={17} />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={i === images.length - 1}
+                      aria-label="Mover después"
+                      onClick={() => {
+                        const copy = [...images];
+                        [copy[i + 1], copy[i]] = [copy[i], copy[i + 1]];
+                        setImages(copy);
+                      }}
+                    >
+                      <ChevronDown size={17} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Quitar fotografía"
+                      onClick={() =>
+                        setImages(images.filter((v) => v.id !== m.id))
+                      }
+                    >
+                      <Trash2 size={17} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+          <div className="editor-save">
+            <p>
+              {allowance.data?.direct_publication
+                ? "Guardar no publica automáticamente. Cuando esté lista, podrás publicarla directamente desde Mis propiedades."
+                : "Guardar no publica automáticamente. Envía el borrador a revisión desde el listado."}
+            </p>
             <button
-              type="button"
-              className="button outline"
-              onClick={async () => {
-                try {
-                  setLibrary(await request("/manage/media"));
-                } catch (e) {
-                  setError((e as Error).message);
-                }
-              }}
+              className="button"
+              disabled={
+                busy ||
+                (!id && (!draft.ready || allowance.data?.can_create === false))
+              }
             >
-              Elegir de mi biblioteca
+              {busy ? "Guardando…" : "Guardar propiedad"}
+              <Check size={18} />
             </button>
           </div>
-          <div className="editor-gallery">
-            {images.map((m, i) => (
-              <div key={m.id}>
-                <img src={assetUrl(m.url)} alt={`Fotografía ${i + 1}`} />
-                <span>{i === 0 ? "Portada" : i + 1}</span>
-                <div>
-                  <button
-                    type="button"
-                    disabled={i === 0}
-                    aria-label="Mover antes"
-                    onClick={() => {
-                      const copy = [...images];
-                      [copy[i - 1], copy[i]] = [copy[i], copy[i - 1]];
-                      setImages(copy);
-                    }}
-                  >
-                    <ChevronUp size={17} />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={i === images.length - 1}
-                    aria-label="Mover después"
-                    onClick={() => {
-                      const copy = [...images];
-                      [copy[i + 1], copy[i]] = [copy[i], copy[i + 1]];
-                      setImages(copy);
-                    }}
-                  >
-                    <ChevronDown size={17} />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Quitar fotografía"
-                    onClick={() =>
-                      setImages(images.filter((v) => v.id !== m.id))
-                    }
-                  >
-                    <Trash2 size={17} />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-        <div className="editor-save">
-          <p>
-            Guardar no publica automáticamente. Envía el borrador a revisión
-            desde el listado.
-          </p>
-          <button className="button" disabled={busy}>
-            {busy ? "Guardando…" : "Guardar propiedad"}
-            <Check size={18} />
-          </button>
-        </div>
+        </fieldset>
       </form>
       <PropertyVideosEditor key={id || "new-property"} propertyId={id} />
       {history.length > 0 && (
@@ -1297,6 +1359,7 @@ function UserAdmin() {
               <th>Correo</th>
               <th>Rol</th>
               <th>Membresía</th>
+              <th>Publicación de propiedades</th>
               <th>Cuenta</th>
             </tr>
           </thead>
@@ -1360,6 +1423,41 @@ function UserAdmin() {
                       Pro · 50 propiedades · videos ilimitados
                     </option>
                   </select>
+                </td>
+                <td>
+                  <select
+                    aria-label={`Permiso de publicación de ${u.email}`}
+                    value={
+                      u.role === "admin"
+                        ? "direct"
+                        : u.direct_publication
+                          ? "direct"
+                          : "review"
+                    }
+                    disabled={u.role === "admin"}
+                    onChange={async (e) => {
+                      setFailure("");
+                      try {
+                        await send(
+                          "/admin/users/" + u.id,
+                          { direct_publication: e.target.value === "direct" },
+                          "PATCH",
+                        );
+                        reload();
+                      } catch (e) {
+                        setFailure((e as Error).message);
+                      }
+                    }}
+                  >
+                    <option value="review">Requiere revisión</option>
+                    <option value="direct">
+                      Publicación directa autorizada
+                    </option>
+                  </select>
+                  <small>
+                    Requiere anunciante aprobado. No publica borradores
+                    existentes.
+                  </small>
                 </td>
                 <td>
                   <label className="check-label">

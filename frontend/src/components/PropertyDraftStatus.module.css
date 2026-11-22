@@ -1,0 +1,81 @@
+.banner {
+  margin: 18px 0 24px;
+  padding: 20px;
+  border-radius: 14px;
+  background: #eef7ff;
+  border: 1px solid #cfe4fa;
+  color: #19497e;
+}
+.heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.heading > svg {
+  flex-shrink: 0;
+  margin-top: 3px;
+  color: #1673dc;
+}
+.heading strong {
+  font-size: 15px;
+}
+.heading p {
+  font-size: 12px;
+  line-height: 1.7;
+  margin: 4px 0 0;
+  color: #5a7697;
+}
+.heading small {
+  color: #6488ae;
+  font-size: 11px;
+}
+.problem {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 10px;
+  font-size: 12px;
+  color: #8a551a;
+  margin: 0;
+}
+.problem svg {
+  flex-shrink: 0;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin: 15px 0 0 34px;
+}
+.actions button,
+.actions a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #bfd8f6;
+  background: white;
+  color: #175b9e;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.actions .discard {
+  background: transparent;
+  border-color: transparent;
+  color: #627e9d;
+}
+@media (max-width: 600px) {
+  .banner {
+    padding: 16px;
+  }
+  .actions {
+    margin-left: 0;
+  }
+  .actions button,
+  .actions a {
+    width: 100%;
+    justify-content: center;
+  }
+}
