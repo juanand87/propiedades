@@ -37,15 +37,19 @@ async function main(){
  await call('/manage/media/'+media.id,{token:a.access_token,method:'DELETE',status:409});
  const media2=await image(a);const photoOnly=await send({client_id:randomUUID(),image_id:media2.id});assert.equal(photoOnly.body,'');assert.equal(photoOnly.image.id,media2.id);checks++;
  const inbox=await call('/messages/conversations',{token:b.access_token});assert.equal(inbox.items[0].last_message,'📷 Imagen');checks++;
+ const senderDevice='fcm_qa_sender_image_'+suffix;await call('/messages/devices',{token:a.access_token,method:'POST',body:{token:senderDevice},status:201});
+ const replyMedia=await image(b);
+ const reply=await call('/messages/conversations/'+chat.id,{token:b.access_token,method:'POST',body:{client_id:randomUUID(),image_id:replyMedia.id,body:'Imagen de respuesta'},status:201});
+ const received=await call('/messages/conversations/'+chat.id,{token:a.access_token});assert.equal(received.items.at(-1).image.id,replyMedia.id);checks++;
  await call('/messages/conversations/'+chat.id+'/read',{token:b.access_token,method:'POST',body:{last_message_id:photoOnly.id},status:201});
  const {PushService}=require(path.join(root,'backend/dist/estate/push.service'));
- const ids=[String(first.id),String(photoOnly.id)];
+ const ids=[String(first.id),String(photoOnly.id),String(reply.id)];
  const adapter={query:async(sql,params)=>{const [rows]=await db.query(sql,params);return sql.includes('SELECT CAST(d.message_id')?rows.filter(r=>ids.includes(String(r.message_id))):rows;},createQueryRunner:()=>({connect:async()=>{},release:async()=>{},query:async(sql,params)=>{const [rows]=await db.query(sql,params);return rows;}})};
  const worker=new PushService(adapter,{get:()=>undefined});worker.credentials=()=>({});worker.flushVideoComments=worker.flushSearchMatches=worker.flushVisits=async()=>{};
  const deliveries=[];worker.sendFcm=async(row)=>{deliveries.push(row);return 'sent';};
- await worker.flush();assert.equal(deliveries.length,2);assert.ok(deliveries.every(r=>r.user_id===b.user.id));checks++;
- await worker.flush();assert.equal(deliveries.length,2);checks++;
- const [[count]]=await db.query('SELECT COUNT(*) n FROM estate_direct_messages WHERE conversation_id=?',[chat.id]);assert.equal(Number(count.n),2);checks++;
+ await worker.flush();assert.equal(deliveries.length,3);assert.equal(deliveries.filter(r=>r.user_id===b.user.id).length,2);assert.equal(deliveries.filter(r=>r.user_id===a.user.id).length,1);checks++;
+ await worker.flush();assert.equal(deliveries.length,3);checks++;
+ const [[count]]=await db.query('SELECT COUNT(*) n FROM estate_direct_messages WHERE conversation_id=?',[chat.id]);assert.equal(Number(count.n),3);checks++;
  console.log(`PASS: ${checks} checks: private image delivery, authorization, repeatable SQL, idempotency, deletion protection and read-before-push race. Production connections: 0.`);
  } finally {await db.end();}
 }
