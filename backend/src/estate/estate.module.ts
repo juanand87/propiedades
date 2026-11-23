@@ -1,4 +1,6 @@
 import { PropertyDictationService } from './property-dictation.service';
+import { ProfileStoriesService } from './profile-stories.service';
+import { ProfileStoriesController } from './profile-stories.controller';
 import { PropertyEditorDraftsService } from './property-editor-drafts.service';
 import { PropertyEditorDraftsController } from './property-editor-drafts.controller';
 import { PublicationPermissionsService } from './publication-permissions.service';
@@ -56,6 +58,7 @@ import {
     }),
   ],
   controllers: [
+    ProfileStoriesController,
     PropertyEditorDraftsController,
     VideoUploadJobsController,
     ReviewMailController,
@@ -74,6 +77,7 @@ import {
     MessagingController,
   ],
   providers: [
+    ProfileStoriesService,
     PropertyEditorDraftsService,
     PublicationPermissionsService,
     VideoUploadJobsService,
