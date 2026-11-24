@@ -998,13 +998,13 @@ export class EstateService {
       throw new ForbiddenException('Tu cuenta de anunciante está suspendida.');
     return u.advertiser_id;
   }
-  async saveProperty(u: Actor, b: any, id?: string) {
+  async saveProperty(u: Actor, b: any, id?: string, transaction?: EntityManager) {
     const advertiserId = id
       ? undefined
       : isAdmin(u) && b.advertiser_id
         ? uuid(b.advertiser_id)
         : this.publisher(u);
-    return this.db.transaction(async (manager) => {
+    const save = async (manager:EntityManager) => {
       const draftId = !id && b.editor_draft_id ? uuid(b.editor_draft_id) : null;
       if (draftId) {
         await manager.query('SELECT id FROM users WHERE id=? FOR UPDATE', [u.id]);
@@ -1289,7 +1289,8 @@ export class EstateService {
         );
       if (draftId) await manager.query('UPDATE estate_property_editor_drafts SET property_id=?,revision=revision+1,updated_at=UTC_TIMESTAMP(3) WHERE id=? AND user_id=?', [id, draftId, u.id]);
       return { id };
-    });
+    };
+    return transaction ? save(transaction) : this.db.transaction(save);
   }
   private async history(
     m: EntityManager,

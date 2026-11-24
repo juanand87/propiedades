@@ -1,4 +1,6 @@
 import { PropertyDictationService } from './property-dictation.service';
+import { CompanyTeamService } from './company-team.service';
+import { CompanyTeamController } from './company-team.controller';
 import { ProfileStoriesService } from './profile-stories.service';
 import { ProfileStoriesController } from './profile-stories.controller';
 import { PropertyEditorDraftsService } from './property-editor-drafts.service';
@@ -58,6 +60,7 @@ import {
     }),
   ],
   controllers: [
+    CompanyTeamController,
     ProfileStoriesController,
     PropertyEditorDraftsController,
     VideoUploadJobsController,
@@ -77,6 +80,7 @@ import {
     MessagingController,
   ],
   providers: [
+    CompanyTeamService,
     ProfileStoriesService,
     PropertyEditorDraftsService,
     PublicationPermissionsService,
