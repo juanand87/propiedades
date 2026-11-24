@@ -37,6 +37,7 @@ import { ManagedProperties } from "./ManagedProperties";
 import { editorPayload, DraftPayload } from "@/lib/property-editor-draft";
 import { usePropertyEditorDraft } from "./usePropertyEditorDraft";
 import { PropertyDraftStatus } from "./PropertyDraftStatus";
+import { HousePreloader } from "./HousePreloader";
 
 function useLoad(path: string) {
   const [data, setData] = useState<any>(null),
@@ -107,7 +108,7 @@ export function Workspace({ path }: { path: string[] }) {
       router.replace(root === "/panel" ? "/panel/login" : "/login");
   }, [loading, user, root, router]);
   if (loading || !user)
-    return <main className="section empty">Verificando tu cuenta…</main>;
+    return <HousePreloader />;
   if (root === "/panel" && !isAdmin)
     return (
       <main className="section">
