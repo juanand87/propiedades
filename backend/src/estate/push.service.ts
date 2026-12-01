@@ -527,7 +527,7 @@ export class PushService implements OnModuleInit, OnModuleDestroy {
         `SELECT c.video_id FROM estate_video_comments c JOIN users author ON CONVERT(author.id USING utf8mb4) COLLATE utf8mb4_unicode_ci=c.user_id AND author.isActive=1 JOIN users recipient ON recipient.id=? AND recipient.isActive=1
         JOIN estate_push_devices d ON d.user_id=CONVERT(recipient.id USING utf8mb4) COLLATE utf8mb4_unicode_ci AND d.token=?
         JOIN property_videos ownvideo ON ownvideo.id=c.video_id AND ownvideo.status<>'archived'
-        WHERE ${notHidden('comment', 'c.id')} AND ${notHidden('video', 'ownvideo.id')} AND ${notBlocked('recipient.id', 'c.user_id')} AND ${notBlocked('recipient.id', 'ownvideo.created_by')} AND c.id=? AND (ownvideo.created_by=? OR EXISTS(SELECT 1 ${videoJoined} WHERE v.id=c.video_id AND ${videoVisible}))`,
+        WHERE ${notHidden('comment', 'c.id')} AND ${notHidden('video', 'ownvideo.id')} AND ${notBlocked('CONVERT(recipient.id USING utf8mb4) COLLATE utf8mb4_unicode_ci', 'c.user_id')} AND ${notBlocked('CONVERT(recipient.id USING utf8mb4) COLLATE utf8mb4_unicode_ci', 'ownvideo.created_by')} AND c.id=? AND (ownvideo.created_by=? OR EXISTS(SELECT 1 ${videoJoined} WHERE v.id=c.video_id AND ${videoVisible}))`,
         [row.user_id, row.token, row.comment_id, row.user_id],
       );
       if (!event || !validFcmToken(row.token)) {
@@ -583,7 +583,7 @@ export class PushService implements OnModuleInit, OnModuleDestroy {
           [status, row.match_id, row.token],
         );
       const [event] = await this.db.query<{ property_id: string }[]>(
-        `SELECT p.id property_id ${publicPropertyJoins} JOIN estate_search_matches m ON m.property_id=p.id JOIN estate_saved_searches s ON s.id=m.search_id JOIN users recipient ON recipient.id=s.user_id AND recipient.isActive=1 JOIN estate_push_devices d ON d.user_id=s.user_id AND d.token=? WHERE m.id=? AND s.user_id=? AND s.enabled=1 AND m.read_at IS NULL AND ${publicPropertyConditions} AND p.availability='available'`,
+        `SELECT p.id property_id ${publicPropertyJoins} JOIN estate_search_matches m ON m.property_id=p.id JOIN estate_saved_searches s ON s.id=m.search_id JOIN users recipient ON CONVERT(recipient.id USING utf8mb4) COLLATE utf8mb4_unicode_ci=s.user_id AND recipient.isActive=1 JOIN estate_push_devices d ON d.user_id=s.user_id AND d.token=? WHERE m.id=? AND s.user_id=? AND s.enabled=1 AND m.read_at IS NULL AND ${publicPropertyConditions} AND p.availability='available'`,
         [row.token, row.match_id, row.user_id],
       );
       if (!event || !validFcmToken(row.token)) {
