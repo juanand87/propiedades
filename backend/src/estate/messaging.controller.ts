@@ -37,8 +37,8 @@ export class MessagingController {
       : this.push.register(req.user, body?.token);
   }
 
-  @Get('capabilities') capabilities() {
-    return this.messaging.capabilities();
+  @Get('capabilities') async capabilities() {
+    return { ...(await this.messaging.capabilities()), push_queue_version: 2 };
   }
   @Post('notifications/test')
   @UseGuards(EstateGuard)
