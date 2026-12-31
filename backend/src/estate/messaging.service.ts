@@ -181,6 +181,7 @@ export class MessagingService {
         throw new NotFoundException('La propiedad no está disponible.');
       recipient = property.user_id;
     } else recipient = uuid(body?.recipient_id);
+    if(recipient==='d65e0bfd-6ff0-46ba-9beb-983c3dbf6c73')throw new BadRequestException('Contacta a la corredora desde el enlace del anuncio original.');
     if (recipient.toLowerCase() === actor.id.toLowerCase())
       throw new BadRequestException('Elige otro usuario para conversar.');
     await this.moderation.assertContact(actor.id, recipient);

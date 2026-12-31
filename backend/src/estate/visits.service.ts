@@ -86,6 +86,7 @@ export class VisitsService {
     return p;
   }
   private assertProperty(p: PropertyRow) {
+    if(p.advertiser_id==='5e61d025-b6a3-4d22-ab17-7ed8ef989c4a')throw new BadRequestException('Agenda la visita desde el enlace de la corredora original.');
     if (
       p.advertiser_id === DEMO_ADVERTISER_ID ||
       p.publication_status !== 'published' ||

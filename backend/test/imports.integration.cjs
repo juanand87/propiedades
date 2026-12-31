@@ -49,6 +49,7 @@ const root=path.resolve(__dirname,'../..');
   await assert.rejects(()=>svc.saveSource(admin,{...base,revision:1},created.id));checks++;
   console.log(JSON.stringify({passed:true,checks,productionConnections:0,externalRequests:0,coverage:['repeatable SQL','admin access','unsupported adapters blocked','idempotent registration','cross-replica claim','expired lease recovery','48h cadence','global and source cooldown','backoff','pause during capture','revision conflict']}));
  }finally{
-  for(const id of sources){await db.query('DELETE FROM estate_import_runs WHERE source_id=?',[id]);await db.query('DELETE FROM estate_import_items WHERE source_id=?',[id]);await db.query('DELETE FROM estate_import_sources WHERE id=?',[id]);}await db.destroy();
+  const [sync]=await db.query("SELECT COUNT(*) n FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='estate_import_sync_sources'");
+  try{for(const id of sources){await db.query('DELETE FROM estate_import_runs WHERE source_id=?',[id]);if(Number(sync.n)){const items=await db.query('SELECT id FROM estate_import_items WHERE source_id=?',[id]);for(const item of items)await db.query('DELETE FROM estate_import_sync_items WHERE item_id=?',[item.id]);}await db.query('DELETE FROM estate_import_items WHERE source_id=?',[id]);if(Number(sync.n))await db.query('DELETE FROM estate_import_sync_sources WHERE source_id=?',[id]);await db.query('DELETE FROM estate_import_sources WHERE id=?',[id]);}}finally{await db.destroy();}
  }
 })().catch(e=>{console.error(e);process.exitCode=1;});

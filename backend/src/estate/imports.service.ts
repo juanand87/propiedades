@@ -6,11 +6,16 @@ import {
   ConflictException,
   ServiceUnavailableException,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { Actor, admin, text, uuid, choice } from './rules';
+import { LcdjAdapter, LCDJ_ORIGIN, record, LcdjProperty } from './lcdj-adapter';
+import { LcdjPublisher, PreparedLcdj } from './lcdj-publisher.service';
+import { lcdjSchema } from './lcdj-schema';
+import { importCoreSchema } from './import-core-schema';
 import {
   ImportAdapter,
   ImportResult,
@@ -42,6 +47,7 @@ type ItemRow = {
   status: string;
   failures: number;
   lease_token: string | null;
+  payload_json?: string;
 };
 type RuntimeRow = {
   now: Date;
@@ -63,12 +69,50 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
   constructor(
     readonly db: DataSource,
     private config: ConfigService,
-  ) {}
+    @Optional() private lcdj?: LcdjAdapter,
+    @Optional() private publisher?: LcdjPublisher,
+  ) {
+    if (lcdj) this.adapters.set(lcdj.key, lcdj);
+  }
+  private async syncReady() {
+    const [r] = await this.db.query<{ n: number }[]>(
+      "SELECT COUNT(*) n FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('estate_import_sync_items','estate_import_sync_sources','estate_import_http_gate','estate_import_http_cache')",
+    );
+    return Number(r.n) === 4;
+  }
   get workerEnabled() {
     return this.config.get('IMPORTS_WORKER_ENABLED') === 'true';
   }
+  async installLcdj(u: Actor) {
+    admin(u);
+    const [db] = await this.db.query<{ name: string }[]>(
+      'SELECT DATABASE() name',
+    );
+    if (db.name !== 'propiedades')
+      throw new BadRequestException('BD de otro proyecto.');
+    for (const sql of [...importCoreSchema, ...lcdjSchema])
+      await this.db.query(sql);
+    return { installed: true, automatic_schedule_changed: false };
+  }
+  async lcdjStatus(u: Actor) {
+    admin(u);
+    const installed = await this.syncReady();
+    return {
+      adapter: 'lcdj-wordpress-v1',
+      installed,
+      worker_enabled: this.workerEnabled,
+      source: installed
+        ? (
+            await this.db.query<{ schedule_enabled: number }[]>(
+              'SELECT ss.schedule_enabled FROM estate_import_sync_sources ss JOIN estate_import_sources s ON s.id=ss.source_id WHERE s.origin=?',
+              [LCDJ_ORIGIN],
+            )
+          )[0] || null
+        : null,
+    };
+  }
   onModuleInit() {
-    if (this.workerEnabled) {
+    if (this.workerEnabled || this.lcdj) {
       this.timer = setInterval(
         () =>
           void this.tick().catch(() =>
@@ -125,7 +169,14 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     const [runtime] = await this.db.query<Record<string, unknown>[]>(
       'SELECT last_tick_at,lease_until,next_start_at FROM estate_import_runtime WHERE id=1',
     );
+    const sync_ready = await this.syncReady();
+    const schedules = sync_ready
+      ? await this.db.query<{ source_id: string; schedule_enabled: number }[]>(
+          'SELECT * FROM estate_import_sync_sources',
+        )
+      : [];
     return {
+      sync_ready,
       worker_enabled: this.workerEnabled,
       cycle_hours: 48,
       global_concurrency: 1,
@@ -133,6 +184,8 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       runtime,
       sources: sources.map((s) => ({
         ...s,
+        schedule_enabled: !!schedules.find((v) => v.source_id === s.id)
+          ?.schedule_enabled,
         adapter_ready: !!this.adapter(s),
         capacity_48h: Math.floor(172800 / s.min_gap_seconds),
       })),
@@ -144,7 +197,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
           wordpress: 'WordPress',
           custom: 'A medida',
         }[key],
-        ready: !!this.adapters.get(key),
+        ready: [...this.adapters.values()].some((a) => a.platform === key),
       })),
       adapters: [...this.adapters.values()].map((a) => ({
         key: a.key,
@@ -167,6 +220,10 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
         'La pausa por corredora debe estar entre 10 y 3600 segundos.',
       );
     const override = text(b.adapter_override, 80) || null;
+    if (override === 'lcdj-wordpress-v1' && origin !== LCDJ_ORIGIN)
+      throw new BadRequestException(
+        'El adaptador de La Casa de Juana solo admite su dominio exacto.',
+      );
     if (override && !/^[a-z0-9_-]+$/.test(override))
       throw new BadRequestException('Adaptador específico inválido.');
     const status = choice(b.status, ['pending', 'paused', 'active'], 'pending');
@@ -222,6 +279,11 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
               text(b.notes, 6000),
               status,
             ],
+          );
+        if (await this.syncReady())
+          await tx.query(
+            'INSERT INTO estate_import_sync_sources(source_id,schedule_enabled) VALUES (?,?) ON DUPLICATE KEY UPDATE schedule_enabled=VALUES(schedule_enabled)',
+            [sourceId, b.schedule_enabled === true ? 1 : 0],
           );
       });
     } catch (e: unknown) {
@@ -286,8 +348,9 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       'SELECT COUNT(*) total FROM estate_import_items WHERE source_id=?',
       [sourceId],
     );
+    const syncReady = await this.syncReady();
     const items = await this.db.query<Record<string, unknown>[]>(
-      `SELECT id,external_id,url,status,next_check_at,last_attempt_at,last_success_at,failures,last_error FROM estate_import_items WHERE source_id=? ORDER BY next_check_at,id LIMIT 30 OFFSET ?`,
+      `SELECT i.id,i.external_id,i.url,i.status,i.next_check_at,i.last_attempt_at,i.last_success_at,i.failures,i.last_error ${syncReady ? ',si.property_id,si.manual_requested,p.publication_status,p.slug' : ''} FROM estate_import_items i ${syncReady ? 'LEFT JOIN estate_import_sync_items si ON si.item_id=i.id LEFT JOIN properties p ON p.id=si.property_id' : ''} WHERE i.source_id=? ORDER BY i.next_check_at,i.id LIMIT 30 OFFSET ?`,
       [sourceId, (p - 1) * 30],
     );
     const runs = await this.db.query<Record<string, unknown>[]>(
@@ -317,9 +380,99 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     });
     return { success: true };
   }
+  async trial(u: Actor, sourceId: string, b: ImportInput) {
+    admin(u);
+    await this.schema();
+    if (!(await this.syncReady()))
+      throw new ServiceUnavailableException(
+        'Ejecuta ADAPTADOR_LACASADEJUANA.sql primero.',
+      );
+    const [source] = await this.db.query<SourceRow[]>(
+      'SELECT * FROM estate_import_sources WHERE id=?',
+      [uuid(sourceId)],
+    );
+    if (
+      !source ||
+      source.origin !== LCDJ_ORIGIN ||
+      source.adapter_override !== 'lcdj-wordpress-v1' ||
+      source.status !== 'active' ||
+      !source.approved_at
+    )
+      throw new BadRequestException(
+        'Configura y aprueba el adaptador de La Casa de Juana antes de probar.',
+      );
+    const ids = Array.isArray(b.ids) ? b.ids : [];
+    if (
+      ids.length < 1 ||
+      ids.length > 5 ||
+      !ids.every((id) => typeof id === 'string' && /^(sale|rent):\d+$/.test(id))
+    )
+      throw new BadRequestException(
+        'Indica entre una y cinco fichas: sale:ID o rent:ID.',
+      );
+    await this.db.transaction(async (tx) => {
+      await tx.query(
+        'SELECT id FROM estate_import_sources WHERE id=? FOR UPDATE',
+        [sourceId],
+      );
+      for (const externalId of ids as string[]) {
+        const id = randomUUID();
+        await tx.query(
+          "INSERT INTO estate_import_items(id,source_id,external_id,url,next_check_at) VALUES (?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE next_check_at=IF(status='leased',next_check_at,UTC_TIMESTAMP()),status=IF(status='leased','leased','queued')",
+          [
+            id,
+            sourceId,
+            externalId,
+            LCDJ_ORIGIN +
+              '/' +
+              (externalId.startsWith('sale:')
+                ? 'propiedades-venta/'
+                : 'propiedades-arriendo/'),
+          ],
+        );
+        const [item] = await tx.query<{ id: string }[]>(
+          'SELECT id FROM estate_import_items WHERE source_id=? AND external_id=?',
+          [sourceId, externalId],
+        );
+        await tx.query(
+          'INSERT INTO estate_import_sync_items(item_id,manual_requested) VALUES (?,1) ON DUPLICATE KEY UPDATE manual_requested=1',
+          [item.id],
+        );
+      }
+    });
+    void this.tick().catch(() =>
+      console.error('Imports trial: consultar estado de la cola.'),
+    );
+    return { accepted: true, items: ids, automatic_schedule_changed: false };
+  }
+  async discovery(u: Actor, sourceId: string) {
+    admin(u);
+    if (!(await this.syncReady()))
+      throw new ServiceUnavailableException('Falta el SQL del adaptador.');
+    const [source] = await this.db.query<SourceRow[]>(
+      'SELECT * FROM estate_import_sources WHERE id=?',
+      [uuid(sourceId)],
+    );
+    if (
+      source?.origin !== LCDJ_ORIGIN ||
+      source.adapter_override !== 'lcdj-wordpress-v1'
+    )
+      throw new BadRequestException('Fuente no soportada.');
+    for (const operation of ['sale', 'rent'])
+      await this.addItem(u, sourceId, {
+        external_id: 'discover:' + operation,
+        url:
+          LCDJ_ORIGIN +
+          '/wp-json/wp/v2/propiedades-' +
+          (operation === 'sale' ? 'venta' : 'arriendo'),
+      });
+    return { registered: true };
+  }
   // Global DB slot + per-source gap serialize workers across replicas. Expired
   // claims are recovered; a token fences late results from another worker.
   async claim() {
+    const syncReady = !!this.lcdj && (await this.syncReady());
+    if (!this.workerEnabled && !syncReady) return null;
     return this.db.transaction(async (tx) => {
       const [rt] = await tx.query<RuntimeRow[]>(
         'SELECT *,UTC_TIMESTAMP() now FROM estate_import_runtime WHERE id=1 FOR UPDATE',
@@ -345,7 +498,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
         .map((s) => s.id);
       if (!eligible.length) return null;
       const rows = await tx.query<ItemRow[]>(
-        `SELECT i.* FROM estate_import_items i WHERE i.source_id IN (?) AND ((i.status='queued' AND i.next_check_at<=?) OR (i.status='leased' AND i.lease_until<=?)) ORDER BY i.next_check_at,i.id LIMIT 1 FOR UPDATE`,
+        `SELECT i.* FROM estate_import_items i JOIN estate_import_sources s ON s.id=i.source_id WHERE i.source_id IN (?) AND ((i.status='queued' AND i.next_check_at<=?) OR (i.status='leased' AND i.lease_until<=?)) ${syncReady ? `AND ((${this.workerEnabled ? 1 : 0}=1 AND (COALESCE(s.adapter_override,'')<>'lcdj-wordpress-v1' OR EXISTS(SELECT 1 FROM estate_import_sync_sources ss WHERE ss.source_id=s.id AND ss.schedule_enabled=1))) OR EXISTS(SELECT 1 FROM estate_import_sync_items si WHERE si.item_id=i.id AND si.manual_requested=1))` : ''} ORDER BY i.next_check_at,i.id LIMIT 1 FOR UPDATE`,
         [eligible, now, now],
       );
       const item = rows[0];
@@ -364,7 +517,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       if (source.next_request_at && new Date(source.next_request_at) > now)
         return null;
       const token = randomUUID(),
-        until = new Date(now.getTime() + 120000);
+        until = new Date(now.getTime() + 300000);
       await tx.query(
         "UPDATE estate_import_items SET status='leased',lease_token=?,lease_until=?,last_attempt_at=? WHERE id=?",
         [token, until, now, item.id],
@@ -381,7 +534,8 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     });
   }
   async tick() {
-    if (this.busy || this.stopping || !this.workerEnabled) return;
+    if (this.busy || this.stopping || (!this.workerEnabled && !this.lcdj))
+      return;
     this.busy = true;
     try {
       const job = await this.claim();
@@ -391,6 +545,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       const abort = this.abort;
       let timeout: ReturnType<typeof setTimeout> | undefined;
       let result: ImportResult | undefined;
+      let prepared: PreparedLcdj | undefined;
       let error = false;
       try {
         result = await Promise.race([
@@ -398,12 +553,15 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
             url: job.item.url,
             externalId: job.item.external_id,
             signal: abort.signal,
+            context: record(
+              job.item.payload_json ? JSON.parse(job.item.payload_json) : {},
+            ),
           }),
           new Promise<never>((_, reject) => {
             timeout = setTimeout(() => {
               abort.abort();
               reject(Error('timeout'));
-            }, 30000);
+            }, 240000);
           }),
         ]);
         if (
@@ -413,76 +571,162 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
           Buffer.byteLength(JSON.stringify(result.data)) > 256000
         )
           throw Error('Invalid result');
+        if (
+          adapter.key === 'lcdj-wordpress-v1' &&
+          result.data.kind === 'property' &&
+          this.publisher
+        )
+          prepared = await this.publisher.prepare(
+            job.item.id,
+            result.data as unknown as LcdjProperty,
+            abort.signal,
+          );
       } catch {
         error = true;
       } finally {
         if (timeout) clearTimeout(timeout);
         this.abort = undefined;
       }
-      await this.db.transaction(async (tx) => {
-        const [rt] = await tx.query<RuntimeRow[]>(
-          'SELECT *,UTC_TIMESTAMP() now FROM estate_import_runtime WHERE id=1 FOR UPDATE',
-        );
-        if (rt.lease_token !== job.token) return;
-        const [source] = await tx.query<SourceRow[]>(
-          'SELECT * FROM estate_import_sources WHERE id=? FOR UPDATE',
-          [job.source.id],
-        );
-        const [item] = await tx.query<ItemRow[]>(
-          'SELECT * FROM estate_import_items WHERE id=? FOR UPDATE',
-          [job.item.id],
-        );
-        if (item.lease_token !== job.token) return;
-        const now = new Date(rt.now),
-          discarded =
-            this.stopping ||
-            source.status !== 'active' ||
-            source.revision !== job.source.revision;
-        const failed = error || discarded;
-        const failures = Number(item.failures) + (error ? 1 : 0);
-        const next = new Date(
-          now.getTime() +
-            (failed
-              ? importRetry(Math.max(1, failures), item.id)
-              : IMPORT_CYCLE_MS),
-        );
-        await tx.query(
-          `UPDATE estate_import_items SET status='queued',lease_token=NULL,lease_until=NULL,next_check_at=?,failures=?,last_error=?,last_success_at=IF(?,last_success_at,?),payload_json=IF(?,payload_json,?) WHERE id=? AND lease_token=?`,
-          [
-            next,
-            failed ? failures : 0,
-            failed
-              ? discarded
-                ? 'Fuente pausada o modificada durante la revisión.'
-                : 'Revisión fallida; reintento con espera progresiva.'
-              : null,
-            failed,
-            now,
-            failed,
-            failed ? null : JSON.stringify(result?.data),
-            item.id,
-            job.token,
-          ],
-        );
-        await tx.query(
-          'UPDATE estate_import_runtime SET item_id=NULL,lease_token=NULL,lease_until=NULL,next_start_at=? WHERE id=1',
-          [new Date(now.getTime() + 10000)],
-        );
-        await tx.query(
-          'INSERT INTO estate_import_runs(id,source_id,item_id,started_at,finished_at,outcome,message) VALUES (?,?,?,?,?,?,?)',
-          [
-            randomUUID(),
-            source.id,
-            item.id,
-            job.started,
-            now,
-            discarded ? 'discarded' : error ? 'error' : 'success',
-            failed
-              ? 'No se modificó el catálogo publicado.'
-              : 'Captura guardada como datos pendientes de revisión.',
-          ],
-        );
-      });
+      await this.db
+        .transaction(async (tx) => {
+          const [rt] = await tx.query<RuntimeRow[]>(
+            'SELECT *,UTC_TIMESTAMP() now FROM estate_import_runtime WHERE id=1 FOR UPDATE',
+          );
+          if (rt.lease_token !== job.token) return;
+          const [source] = await tx.query<SourceRow[]>(
+            'SELECT * FROM estate_import_sources WHERE id=? FOR UPDATE',
+            [job.source.id],
+          );
+          const [item] = await tx.query<ItemRow[]>(
+            'SELECT * FROM estate_import_items WHERE id=? FOR UPDATE',
+            [job.item.id],
+          );
+          if (item.lease_token !== job.token) return;
+          const now = new Date(rt.now),
+            discarded =
+              this.stopping ||
+              source.status !== 'active' ||
+              source.revision !== job.source.revision;
+          const failed = error || discarded;
+          let retryMissing = false;
+          if (!failed && adapter.key === 'lcdj-wordpress-v1') {
+            if (
+              result?.data.kind === 'property' &&
+              typeof result.data.url === 'string' &&
+              !result.data.missing
+            )
+              await tx.query(
+                'UPDATE estate_import_items SET url=? WHERE id=?',
+                [importItemUrl(result.data.url, source.origin), item.id],
+              );
+            if (result?.data.kind === 'discovery') {
+              const entries = Array.isArray(result.data.entries)
+                ? result.data.entries
+                : [];
+              for (const v of entries) {
+                const e = record(v);
+                const url = importItemUrl(e.url, source.origin);
+                const id = randomUUID();
+                await tx.query(
+                  'INSERT INTO estate_import_items(id,source_id,external_id,url,next_check_at) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE url=VALUES(url)',
+                  [id, source.id, text(e.external_id, 180), url, now],
+                );
+              }
+            } else if (prepared && this.publisher) {
+              const publication = await this.publisher.publish(
+                tx,
+                item,
+                source,
+                prepared,
+                now,
+              );
+              retryMissing = publication.retry_missing === true;
+            }
+          }
+          if (adapter.key === 'lcdj-wordpress-v1')
+            await tx.query(
+              'UPDATE estate_import_sync_items SET manual_requested=0 WHERE item_id=?',
+              [item.id],
+            );
+          const failures = Number(item.failures) + (error ? 1 : 0);
+          const next = new Date(
+            now.getTime() +
+              (failed
+                ? importRetry(Math.max(1, failures), item.id)
+                : retryMissing
+                  ? 5 * 60000
+                  : result?.data.kind === 'discovery' &&
+                      result.data.complete === false
+                    ? 30000
+                    : IMPORT_CYCLE_MS),
+          );
+          await tx.query(
+            `UPDATE estate_import_items SET status='queued',lease_token=NULL,lease_until=NULL,next_check_at=?,failures=?,last_error=?,last_success_at=IF(?,last_success_at,?),payload_json=IF(?,payload_json,?) WHERE id=? AND lease_token=?`,
+            [
+              next,
+              failed ? failures : 0,
+              failed
+                ? discarded
+                  ? 'Fuente pausada o modificada durante la revisión.'
+                  : 'Revisión fallida; reintento con espera progresiva.'
+                : null,
+              failed,
+              now,
+              failed,
+              failed ? null : JSON.stringify(result?.data),
+              item.id,
+              job.token,
+            ],
+          );
+          await tx.query(
+            'UPDATE estate_import_runtime SET item_id=NULL,lease_token=NULL,lease_until=NULL,next_start_at=? WHERE id=1',
+            [new Date(now.getTime() + 10000)],
+          );
+          await tx.query(
+            'INSERT INTO estate_import_runs(id,source_id,item_id,started_at,finished_at,outcome,message) VALUES (?,?,?,?,?,?,?)',
+            [
+              randomUUID(),
+              source.id,
+              item.id,
+              job.started,
+              now,
+              discarded ? 'discarded' : error ? 'error' : 'success',
+              failed
+                ? 'No se modificó el catálogo publicado.'
+                : prepared
+                  ? 'Sincronización de publicación completada.'
+                  : 'Captura guardada; programación actualizada.',
+            ],
+          );
+        })
+        .catch(async () => {
+          // Publication failed inside its transaction: keep the old property and
+          // release the fenced slot instead of stranding a manual trial.
+          await this.db.transaction(async (tx) => {
+            const [rt] = await tx.query<RuntimeRow[]>(
+              'SELECT *,UTC_TIMESTAMP() now FROM estate_import_runtime WHERE id=1 FOR UPDATE',
+            );
+            if (rt.lease_token !== job.token) return;
+            const now = new Date(rt.now);
+            await tx.query(
+              "UPDATE estate_import_items SET status='queued',lease_token=NULL,lease_until=NULL,failures=failures+1,last_error='No se pudo guardar la publicación. Revisa el esquema y los datos de la fuente.',next_check_at=? WHERE id=? AND lease_token=?",
+              [new Date(now.getTime() + 300000), job.item.id, job.token],
+            );
+            if (adapter.key === 'lcdj-wordpress-v1')
+              await tx.query(
+                'UPDATE estate_import_sync_items SET manual_requested=0 WHERE item_id=?',
+                [job.item.id],
+              );
+            await tx.query(
+              'UPDATE estate_import_runtime SET item_id=NULL,lease_token=NULL,lease_until=NULL,next_start_at=? WHERE id=1',
+              [new Date(now.getTime() + 10000)],
+            );
+            await tx.query(
+              "INSERT INTO estate_import_runs(id,source_id,item_id,started_at,finished_at,outcome,message) VALUES (?,?,?,?,?,'error','No se modificó la publicación anterior; error al guardar.')",
+              [randomUUID(), job.source.id, job.item.id, job.started, now],
+            );
+          });
+        });
     } finally {
       this.busy = false;
     }

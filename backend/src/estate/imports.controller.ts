@@ -17,6 +17,12 @@ import { ImportsService } from './imports.service';
 @UseGuards(EstateGuard)
 export class ImportsController {
   constructor(private imports: ImportsService) {}
+  @Get('lcdj/status') lcdjStatus(@Req() r: { user: Actor }) {
+    return this.imports.lcdjStatus(r.user);
+  }
+  @Post('lcdj/install') install(@Req() r: { user: Actor }) {
+    return this.imports.installLcdj(r.user);
+  }
   @Get() overview(@Req() r: { user: Actor }) {
     return this.imports.overview(r.user);
   }
@@ -50,5 +56,18 @@ export class ImportsController {
     @Body() b: ImportInput,
   ) {
     return this.imports.itemStatus(r.user, id, b);
+  }
+  @Post('sources/:id/trial') trial(
+    @Req() r: { user: Actor },
+    @Param('id') id: string,
+    @Body() b: ImportInput,
+  ) {
+    return this.imports.trial(r.user, id, b);
+  }
+  @Post('sources/:id/discovery') discovery(
+    @Req() r: { user: Actor },
+    @Param('id') id: string,
+  ) {
+    return this.imports.discovery(r.user, id);
   }
 }

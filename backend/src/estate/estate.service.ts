@@ -909,27 +909,40 @@ export class EstateService {
         "SELECT COUNT(*) n FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='property_videos'",
       );
       const hasVideos = Number(videoTable.n) === 1;
-      const metrics = await this.db.query<{
-        id: string; favorites: number; inquiries: number; new_inquiries: number;
-        video_count: number | null; published_videos: number | null;
-      }[]>(
+      const metrics = await this.db.query<
+        {
+          id: string;
+          favorites: number;
+          inquiries: number;
+          new_inquiries: number;
+          video_count: number | null;
+          published_videos: number | null;
+        }[]
+      >(
         `SELECT p.id,
         (SELECT COUNT(*) FROM property_favorites f WHERE f.property_id=p.id) favorites,
         (SELECT COUNT(*) FROM property_inquiries i WHERE i.property_id=p.id) inquiries,
         (SELECT COUNT(*) FROM property_inquiries i WHERE i.property_id=p.id AND i.status='new') new_inquiries,
         ${hasVideos ? "(SELECT COUNT(*) FROM property_videos v WHERE v.property_id=p.id AND v.status<>'archived')" : 'NULL'} video_count,
         ${hasVideos ? "(SELECT COUNT(*) FROM property_videos v WHERE v.property_id=p.id AND v.status='published')" : 'NULL'} published_videos
-        FROM properties p WHERE p.id IN (${ids.map(() => '?').join(',')})`, ids,
+        FROM properties p WHERE p.id IN (${ids.map(() => '?').join(',')})`,
+        ids,
       );
       const byId = new Map(metrics.map((metric) => [metric.id, metric]));
       for (const item of items) {
         const metric = byId.get(item.id);
-        item.insights = metric ? {
-          views: Number(item.view_count || 0), favorites: Number(metric.favorites),
-          inquiries: Number(metric.inquiries), new_inquiries: Number(metric.new_inquiries),
-          video_count: hasVideos ? Number(metric.video_count) : null,
-          published_videos: hasVideos ? Number(metric.published_videos) : null,
-        } : null;
+        item.insights = metric
+          ? {
+              views: Number(item.view_count || 0),
+              favorites: Number(metric.favorites),
+              inquiries: Number(metric.inquiries),
+              new_inquiries: Number(metric.new_inquiries),
+              video_count: hasVideos ? Number(metric.video_count) : null,
+              published_videos: hasVideos
+                ? Number(metric.published_videos)
+                : null,
+            }
+          : null;
       }
     }
     return {
@@ -961,6 +974,14 @@ export class EstateService {
       ? { ...row }
       : Object.fromEntries(publicFields.map((k) => [k, row[k]]));
     result.is_demo = row.advertiser_id === DEMO_ADVERTISER_ID;
+    if (row.advertiser_id === '5e61d025-b6a3-4d22-ab17-7ed8ef989c4a') {
+      const [origin] = await this.db.query<{ url: string; name: string }[]>(
+        'SELECT i.url,s.name FROM estate_import_sync_items si JOIN estate_import_items i ON i.id=si.item_id JOIN estate_import_sources s ON s.id=i.source_id WHERE si.property_id=?',
+        [row.id],
+      );
+      if (origin && origin.url.startsWith('https://lacasadejuana.cl/'))
+        result.import_origin = { name: origin.name, url: origin.url };
+    }
     result.advertiser = {
       id: row.advertiser_id,
       name: row.display_name,
@@ -996,7 +1017,12 @@ export class EstateService {
       throw new ForbiddenException('Tu cuenta de anunciante está suspendida.');
     return u.advertiser_id;
   }
-  async saveProperty(u: Actor, b: any, id?: string, transaction?: EntityManager) {
+  async saveProperty(
+    u: Actor,
+    b: any,
+    id?: string,
+    transaction?: EntityManager,
+  ) {
     const advertiserId = id
       ? undefined
       : isAdmin(u) && b.advertiser_id
@@ -1691,6 +1717,7 @@ export class EstateService {
     this.throttle(`inquiry:${ip}`, 5, 600000);
     if (b.website) return { success: true };
     const p = await this.get(id);
+    if(p.import_origin)throw new BadRequestException('Esta propiedad es de una fuente externa. Consulta o agenda desde el enlace del anuncio original.');
     if (p.is_demo)
       throw new BadRequestException(
         'Esta es una propiedad de ejemplo y no admite consultas ni visitas.',
@@ -1823,7 +1850,12 @@ export class EstateService {
         (isAdmin(u) ? '' : ' WHERE p.advertiser_id=?'),
       params,
     );
-    return { ...row, inquiries: leads.total, new_inquiries: Number(leads.new_inquiries), likes: Number(likes.total) };
+    return {
+      ...row,
+      inquiries: leads.total,
+      new_inquiries: Number(leads.new_inquiries),
+      likes: Number(likes.total),
+    };
   }
   async users(u: Actor) {
     admin(u);

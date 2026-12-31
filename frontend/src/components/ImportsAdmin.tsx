@@ -18,9 +18,11 @@ type Source = {
   next_check_at: string | null;
   last_success_at: string | null;
   capacity_48h: number;
+  schedule_enabled: boolean;
 };
 type Summary = {
   worker_enabled: boolean;
+  sync_ready: boolean;
   cycle_hours: number;
   global_concurrency: number;
   runtime?: { last_tick_at: string | null };
@@ -37,6 +39,9 @@ type Item = {
   last_success_at: string | null;
   last_error: string | null;
   failures: number;
+  property_id?: string;
+  slug?: string;
+  publication_status?: string;
 };
 const empty = {
   name: "",
@@ -48,6 +53,7 @@ const empty = {
   notes: "",
   revision: 0,
   reviewed: false,
+  schedule_enabled: false,
 };
 export function ImportsAdmin() {
   const [data, setData] = useState<Summary | null>(null),
@@ -70,7 +76,8 @@ export function ImportsAdmin() {
     } | null>(null),
     [page, setPage] = useState(1),
     [externalId, setExternalId] = useState(""),
-    [url, setUrl] = useState("");
+    [url, setUrl] = useState(""),
+    [trialIds, setTrialIds] = useState("");
   const load = useCallback(async () => {
     try {
       setData(await request("/admin/imports"));
@@ -205,9 +212,26 @@ export function ImportsAdmin() {
               habilitarse por separado.
             </p>
             <p>
-              Las capturas se guardarán para revisión. No publican ni reemplazan
-              propiedades automáticamente.
+              Los adaptadores generales guardan datos para revisión. La Casa de
+              Juana permite publicar una prueba y sincronizar exclusivamente sus
+              anuncios importados.
             </p>
+            {!data.sync_ready && (
+              <button
+                className="button outline"
+                disabled={busy}
+                onClick={() =>
+                  void action(async () => {
+                    await send("/admin/imports/lcdj/install", {});
+                    setNotice(
+                      "Tablas del adaptador instaladas. La programación automática no cambió.",
+                    );
+                  })
+                }
+              >
+                Preparar tablas de La Casa de Juana
+              </button>
+            )}
             <small>
               Última señal del procesador:{" "}
               {data.runtime?.last_tick_at
@@ -347,6 +371,17 @@ export function ImportsAdmin() {
               corredora.
             </label>
           )}
+          <label>
+            <input
+              type="checkbox"
+              checked={form.schedule_enabled}
+              onChange={(e) =>
+                setForm({ ...form, schedule_enabled: e.target.checked })
+              }
+            />{" "}
+            Habilitar actualización automática cada 48 horas para esta fuente
+            (requiere procesador encendido).
+          </label>
           <p>
             {selectedAdapter
               ? "Adaptador implementado."
@@ -463,6 +498,67 @@ export function ImportsAdmin() {
       {chosen && (
         <div className="panel-card">
           <h2>Programación · {chosen.name}</h2>
+          {chosen.adapter_override === "lcdj-wordpress-v1" && (
+            <div className="panel-card">
+              <h3>Prueba con publicación inmediata</h3>
+              <p>
+                Actualización automática:{" "}
+                {chosen.schedule_enabled ? "habilitada" : "apagada"}. La prueba
+                no cambia esta opción. Solo publica fichas disponibles y
+                completas; las demás se omiten o despublican si ya fueron
+                importadas.
+              </p>
+              <label>
+                Entre 1 y 5 identificadores, separados por comas
+                <input
+                  placeholder="sale:187366, sale:186438"
+                  value={trialIds}
+                  onChange={(e) => setTrialIds(e.target.value)}
+                />
+              </label>
+              <button
+                className="button"
+                disabled={
+                  busy ||
+                  !data?.sync_ready ||
+                  chosen.status !== "active" ||
+                  !trialIds.trim()
+                }
+                onClick={() =>
+                  void action(async () => {
+                    await send(`/admin/imports/sources/${chosen.id}/trial`, {
+                      ids: trialIds
+                        .split(",")
+                        .map((x) => x.trim())
+                        .filter(Boolean),
+                    });
+                    setNotice(
+                      "Prueba en cola. Las fichas disponibles se publicarán. Usa Actualizar estado para ver el resultado.",
+                    );
+                  })
+                }
+              >
+                Importar y publicar estas fichas
+              </button>
+              <button
+                className="button outline"
+                disabled={busy || !data?.sync_ready}
+                onClick={() =>
+                  void action(async () => {
+                    await send(
+                      `/admin/imports/sources/${chosen.id}/discovery`,
+                      {},
+                    );
+                    setNotice(
+                      "Descubrimiento de venta y arriendo registrado. Solo correrá cuando se habilite la actualización automática.",
+                    );
+                  })
+                }
+              >
+                Preparar detección de propiedades nuevas
+              </button>
+            </div>
+          )}
           <p>
             Las fichas nuevas reciben una hora distribuida dentro de las
             próximas 48 horas. Tras una revisión correcta, se reprograman 48
@@ -514,6 +610,17 @@ export function ImportsAdmin() {
           {items?.items.map((i) => (
             <div className="panel-card" key={i.id}>
               <strong>{i.external_id}</strong>
+              {i.slug && (
+                <p>
+                  <a
+                    href={"/propiedades/" + i.slug}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Ver en nuestro portal · {i.publication_status}
+                  </a>
+                </p>
+              )}
               <p>
                 <a href={i.url} target="_blank" rel="noreferrer">
                   Ver ficha original
