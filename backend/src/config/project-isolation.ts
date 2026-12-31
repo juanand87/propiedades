@@ -9,6 +9,21 @@ const inheritedResource =
 // Only the SMTP service can temporarily approve its resolved destination.
 // This does not enable the other external integrations.
 const smtpDestinations = new Map<string, number>();
+const importDestinations = new Map<string, number>();
+export function allowImportDestination(host: string, address: string) {
+  if (host !== 'lacasadejuana.cl')
+    throw Error('Destino de importación no aprobado.');
+  const keys = [host, address];
+  for (const key of keys)
+    importDestinations.set(key, (importDestinations.get(key) || 0) + 1);
+  return () => {
+    for (const key of keys) {
+      const n = (importDestinations.get(key) || 1) - 1;
+      if (n) importDestinations.set(key, n);
+      else importDestinations.delete(key);
+    }
+  };
+}
 export function allowSmtpDestination(host: string, port: number) {
   const key = host.toLowerCase() + ':' + port;
   smtpDestinations.set(key, (smtpDestinations.get(key) || 0) + 1);
@@ -190,7 +205,13 @@ export function assertConnectionAllowed(args: any[], env: Record<string, any>) {
     !isImageSpaces &&
     !isGoogleAuth &&
     !isFirebaseMessaging &&
-    !isConfiguredSmtp
+    !isConfiguredSmtp &&
+    !(
+      env.PROJECT_ID === 'propiedades' &&
+      !options?.path &&
+      Number(options?.port) === 443 &&
+      importDestinations.has(host)
+    )
   ) {
     throw new Error('Integraciones externas deshabilitadas en Propiedades.');
   }

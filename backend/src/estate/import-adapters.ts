@@ -14,6 +14,7 @@ export interface ImportAdapter {
     url: string;
     externalId: string;
     signal: AbortSignal;
+    context?: Record<string, unknown>;
   }): Promise<ImportResult>;
 }
 export function importOrigin(value: unknown) {

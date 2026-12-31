@@ -1086,7 +1086,11 @@ export function Detail({
             {labels[p.availability]}
           </span>
           <h2>{price(p.price_amount, p.price_unit)}</h2>
-          <p className="muted">Precio de venta</p>
+          <p className="muted">
+            {p.operation_type === "rent"
+              ? "Arriendo mensual"
+              : "Precio de venta"}
+          </p>
           <hr />
           <span className="eyebrow">PUBLICADO POR</span>
           <h3>
@@ -1095,6 +1099,23 @@ export function Detail({
             </Link>
           </h3>
           <p>Consulta directamente con el anunciante.</p>
+          {p.import_origin && (
+            <div className="notice">
+              <strong>Anuncio importado de {p.import_origin.name}</strong>
+              <p>
+                Consulta disponibilidad y coordina la visita en la corredora
+                original.
+              </p>
+              <a
+                className="button outline"
+                href={p.import_origin.url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Ver anuncio original <ArrowUpRight size={17} />
+              </a>
+            </div>
+          )}
           {p.advertiser.phone && (
             <a
               className="text-link"
@@ -1119,7 +1140,11 @@ export function Detail({
               reciben consultas ni visitas.
             </p>
           )}
-          <fieldset className="demo-contact-fields">
+          <fieldset
+            className="demo-contact-fields"
+            hidden={!!p.import_origin}
+            disabled={!!p.import_origin}
+          >
             <div className="contact-tabs">
               <button
                 className={!visit ? "selected" : ""}

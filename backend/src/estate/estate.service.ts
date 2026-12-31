@@ -204,7 +204,9 @@ export class EstateService {
           )
         : [{ n: 0 }];
     return {
-      direct_publication: isAdmin(u) || (await this.publicationPermissions?.allowed(u.id)) === true,
+      direct_publication:
+        isAdmin(u) ||
+        (await this.publicationPermissions?.allowed(u.id)) === true,
       used: Number(row.n),
       video_used: Number(videoUsage.n),
       plan: plan.plan,
@@ -328,7 +330,8 @@ export class EstateService {
           ? 'seller'
           : null;
     }
-    u.direct_publication = isAdmin(u) || (await this.publicationPermissions?.allowed(u.id)) === true;
+    u.direct_publication =
+      isAdmin(u) || (await this.publicationPermissions?.allowed(u.id)) === true;
     return u;
   }
   async login(body: any, ip: string, panel = false) {
@@ -913,27 +916,40 @@ export class EstateService {
         "SELECT COUNT(*) n FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='property_videos'",
       );
       const hasVideos = Number(videoTable.n) === 1;
-      const metrics = await this.db.query<{
-        id: string; favorites: number; inquiries: number; new_inquiries: number;
-        video_count: number | null; published_videos: number | null;
-      }[]>(
+      const metrics = await this.db.query<
+        {
+          id: string;
+          favorites: number;
+          inquiries: number;
+          new_inquiries: number;
+          video_count: number | null;
+          published_videos: number | null;
+        }[]
+      >(
         `SELECT p.id,
         (SELECT COUNT(*) FROM property_favorites f WHERE f.property_id=p.id) favorites,
         (SELECT COUNT(*) FROM property_inquiries i WHERE i.property_id=p.id) inquiries,
         (SELECT COUNT(*) FROM property_inquiries i WHERE i.property_id=p.id AND i.status='new') new_inquiries,
         ${hasVideos ? "(SELECT COUNT(*) FROM property_videos v WHERE v.property_id=p.id AND v.status<>'archived')" : 'NULL'} video_count,
         ${hasVideos ? "(SELECT COUNT(*) FROM property_videos v WHERE v.property_id=p.id AND v.status='published')" : 'NULL'} published_videos
-        FROM properties p WHERE p.id IN (${ids.map(() => '?').join(',')})`, ids,
+        FROM properties p WHERE p.id IN (${ids.map(() => '?').join(',')})`,
+        ids,
       );
       const byId = new Map(metrics.map((metric) => [metric.id, metric]));
       for (const item of items) {
         const metric = byId.get(item.id);
-        item.insights = metric ? {
-          views: Number(item.view_count || 0), favorites: Number(metric.favorites),
-          inquiries: Number(metric.inquiries), new_inquiries: Number(metric.new_inquiries),
-          video_count: hasVideos ? Number(metric.video_count) : null,
-          published_videos: hasVideos ? Number(metric.published_videos) : null,
-        } : null;
+        item.insights = metric
+          ? {
+              views: Number(item.view_count || 0),
+              favorites: Number(metric.favorites),
+              inquiries: Number(metric.inquiries),
+              new_inquiries: Number(metric.new_inquiries),
+              video_count: hasVideos ? Number(metric.video_count) : null,
+              published_videos: hasVideos
+                ? Number(metric.published_videos)
+                : null,
+            }
+          : null;
       }
     }
     return {
@@ -965,6 +981,14 @@ export class EstateService {
       ? { ...row }
       : Object.fromEntries(publicFields.map((k) => [k, row[k]]));
     result.is_demo = row.advertiser_id === DEMO_ADVERTISER_ID;
+    if (row.advertiser_id === '5e61d025-b6a3-4d22-ab17-7ed8ef989c4a') {
+      const [origin] = await this.db.query<{ url: string; name: string }[]>(
+        'SELECT i.url,s.name FROM estate_import_sync_items si JOIN estate_import_items i ON i.id=si.item_id JOIN estate_import_sources s ON s.id=i.source_id WHERE si.property_id=?',
+        [row.id],
+      );
+      if (origin && origin.url.startsWith('https://lacasadejuana.cl/'))
+        result.import_origin = { name: origin.name, url: origin.url };
+    }
     result.advertiser = {
       id: row.advertiser_id,
       name: row.display_name,
@@ -1000,29 +1024,63 @@ export class EstateService {
       throw new ForbiddenException('Tu cuenta de anunciante está suspendida.');
     return u.advertiser_id;
   }
-  async saveProperty(u: Actor, b: any, id?: string, transaction?: EntityManager) {
+  async saveProperty(
+    u: Actor,
+    b: any,
+    id?: string,
+    transaction?: EntityManager,
+  ) {
     const advertiserId = id
       ? undefined
       : isAdmin(u) && b.advertiser_id
         ? uuid(b.advertiser_id)
         : this.publisher(u);
-    const save = async (manager:EntityManager) => {
+    const save = async (manager: EntityManager) => {
       const draftId = !id && b.editor_draft_id ? uuid(b.editor_draft_id) : null;
       if (draftId) {
-        await manager.query('SELECT id FROM users WHERE id=? FOR UPDATE', [u.id]);
-        const [draft] = await manager.query<{ user_id: string; property_id: string | null; revision: number; discarded_at: string | null }[]>(
-          'SELECT user_id,property_id,revision,discarded_at FROM estate_property_editor_drafts WHERE id=? FOR UPDATE', [draftId],
+        await manager.query('SELECT id FROM users WHERE id=? FOR UPDATE', [
+          u.id,
+        ]);
+        const [draft] = await manager.query<
+          {
+            user_id: string;
+            property_id: string | null;
+            revision: number;
+            discarded_at: string | null;
+          }[]
+        >(
+          'SELECT user_id,property_id,revision,discarded_at FROM estate_property_editor_drafts WHERE id=? FOR UPDATE',
+          [draftId],
         );
-        if (draft && draft.user_id !== u.id) throw new NotFoundException('Borrador no encontrado.');
+        if (draft && draft.user_id !== u.id)
+          throw new NotFoundException('Borrador no encontrado.');
         if (draft?.property_id) {
-          const [existing] = await manager.query<{ advertiser_id: string }[]>('SELECT advertiser_id FROM properties WHERE id=?', [draft.property_id]);
-          if (!existing) throw new NotFoundException('La propiedad ya no está disponible.');
+          const [existing] = await manager.query<{ advertiser_id: string }[]>(
+            'SELECT advertiser_id FROM properties WHERE id=?',
+            [draft.property_id],
+          );
+          if (!existing)
+            throw new NotFoundException('La propiedad ya no está disponible.');
           ownership(u, existing.advertiser_id);
           return { id: draft.property_id };
         }
-        if (draft?.discarded_at || !Number.isSafeInteger(b.editor_draft_revision) || Number(b.editor_draft_revision) !== Number(draft?.revision || 0))
-          throw new ConflictException('El borrador cambió. Recupéralo antes de guardar la propiedad.');
-        if (!draft) await manager.query('INSERT INTO estate_property_editor_drafts(id,user_id,payload_json) VALUES (?,?,?)', [draftId, u.id, JSON.stringify({form:{},images:[],amenities:[]})]);
+        if (
+          draft?.discarded_at ||
+          !Number.isSafeInteger(b.editor_draft_revision) ||
+          Number(b.editor_draft_revision) !== Number(draft?.revision || 0)
+        )
+          throw new ConflictException(
+            'El borrador cambió. Recupéralo antes de guardar la propiedad.',
+          );
+        if (!draft)
+          await manager.query(
+            'INSERT INTO estate_property_editor_drafts(id,user_id,payload_json) VALUES (?,?,?)',
+            [
+              draftId,
+              u.id,
+              JSON.stringify({ form: {}, images: [], amenities: [] }),
+            ],
+          );
       }
       if (!id && !isAdmin(u)) {
         await manager.query('SELECT id FROM users WHERE id=? FOR UPDATE', [
@@ -1196,11 +1254,15 @@ export class EstateService {
         );
         row = { publication_status: 'draft' };
       }
-      const directEditing = !isAdmin(u) && (await this.publicationPermissions?.allowed(u.id, manager)) === true;
+      const directEditing =
+        !isAdmin(u) &&
+        (await this.publicationPermissions?.allowed(u.id, manager)) === true;
       const next = ['published', 'pending_review'].includes(
         row.publication_status,
       )
-        ? directEditing ? 'paused' : 'pending_review'
+        ? directEditing
+          ? 'paused'
+          : 'pending_review'
         : row.publication_status;
       await manager.query(
         `UPDATE properties SET ${Object.keys(data)
@@ -1287,9 +1349,15 @@ export class EstateService {
           u.id,
           row.publication_status,
           next,
-          next === 'paused' ? 'Edición guardada. Pendiente de publicación directa por su propietario.' : 'Edición enviada nuevamente a revisión.',
+          next === 'paused'
+            ? 'Edición guardada. Pendiente de publicación directa por su propietario.'
+            : 'Edición enviada nuevamente a revisión.',
         );
-      if (draftId) await manager.query('UPDATE estate_property_editor_drafts SET property_id=?,revision=revision+1,updated_at=UTC_TIMESTAMP(3) WHERE id=? AND user_id=?', [id, draftId, u.id]);
+      if (draftId)
+        await manager.query(
+          'UPDATE estate_property_editor_drafts SET property_id=?,revision=revision+1,updated_at=UTC_TIMESTAMP(3) WHERE id=? AND user_id=?',
+          [id, draftId, u.id],
+        );
       return { id };
     };
     return transaction ? save(transaction) : this.db.transaction(save);
@@ -1331,9 +1399,20 @@ export class EstateService {
         'rejected',
         'archived',
       ]);
-      const direct = !isAdmin(u) && (await this.publicationPermissions?.allowed(u.id, m)) === true;
+      const direct =
+        !isAdmin(u) &&
+        (await this.publicationPermissions?.allowed(u.id, m)) === true;
       if (direct && next === 'pending_review') next = 'published';
-      if (!(direct && next === 'published' && ['draft','pending_review','paused','rejected'].includes(p.publication_status))) transition(p.publication_status, next, u);
+      if (
+        !(
+          direct &&
+          next === 'published' &&
+          ['draft', 'pending_review', 'paused', 'rejected'].includes(
+            p.publication_status,
+          )
+        )
+      )
+        transition(p.publication_status, next, u);
       if (['pending_review', 'published'].includes(next)) {
         const [media] = await m.query(
           'SELECT COUNT(*) n FROM property_media WHERE property_id=?',
@@ -1716,6 +1795,7 @@ export class EstateService {
     this.throttle(`inquiry:${ip}`, 5, 600000);
     if (b.website) return { success: true };
     const p = await this.get(id);
+    if(p.import_origin)throw new BadRequestException('Esta propiedad es de una fuente externa. Consulta o agenda desde el enlace del anuncio original.');
     if (p.is_demo)
       throw new BadRequestException(
         'Esta es una propiedad de ejemplo y no admite consultas ni visitas.',
@@ -1848,7 +1928,12 @@ export class EstateService {
         (isAdmin(u) ? '' : ' WHERE p.advertiser_id=?'),
       params,
     );
-    return { ...row, inquiries: leads.total, new_inquiries: Number(leads.new_inquiries), likes: Number(likes.total) };
+    return {
+      ...row,
+      inquiries: leads.total,
+      new_inquiries: Number(leads.new_inquiries),
+      likes: Number(likes.total),
+    };
   }
   async users(u: Actor) {
     admin(u);

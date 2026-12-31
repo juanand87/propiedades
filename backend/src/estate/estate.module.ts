@@ -1,6 +1,9 @@
 import { PropertyDictationService } from './property-dictation.service';
 import { ImportsService } from './imports.service';
 import { ImportsController } from './imports.controller';
+import { LcdjHttpService } from './lcdj-http.service';
+import { LcdjAdapter } from './lcdj-adapter';
+import { LcdjPublisher } from './lcdj-publisher.service';
 import { CompanyTeamService } from './company-team.service';
 import { CompanyTeamController } from './company-team.controller';
 import { InquiryWorkflowService } from './inquiry-workflow.service';
@@ -94,6 +97,9 @@ import {
   ],
   providers: [
     ImportsService,
+    LcdjHttpService,
+    LcdjAdapter,
+    LcdjPublisher,
     CommercialSummaryService,
     InquiryTasksService,
     InquiryNoticesService,
