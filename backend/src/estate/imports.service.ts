@@ -60,7 +60,7 @@ export type ImportInput = Record<string, unknown>;
 @Injectable()
 export class ImportsService implements OnModuleInit, OnModuleDestroy {
   // Platform implementations and explicit, reviewed source overrides share this registry.
-  // No network adapter is enabled in this foundation delivery.
+  // Only reviewed, source-scoped adapters are registered here.
   readonly adapters = new Map<string, ImportAdapter>();
   private timer?: ReturnType<typeof setInterval>;
   private busy = false;
@@ -466,6 +466,10 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
           '/wp-json/wp/v2/propiedades-' +
           (operation === 'sale' ? 'venta' : 'arriendo'),
       });
+    await this.db.query(
+      "UPDATE estate_import_items SET next_check_at=UTC_TIMESTAMP() WHERE source_id=? AND external_id IN ('discover:sale','discover:rent') AND status='queued'",
+      [sourceId],
+    );
     return { registered: true };
   }
   // Global DB slot + per-source gap serialize workers across replicas. Expired
@@ -660,6 +664,17 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
                     ? 30000
                     : IMPORT_CYCLE_MS),
           );
+          if (
+            !failed &&
+            result?.data.kind === 'discovery' &&
+            result.data.complete === true &&
+            typeof result.data.cycle_started === 'string'
+          ) {
+            const target =
+              Date.parse(result.data.cycle_started) + IMPORT_CYCLE_MS;
+            if (Number.isFinite(target) && target > now.getTime())
+              next.setTime(target);
+          }
           await tx.query(
             `UPDATE estate_import_items SET status='queued',lease_token=NULL,lease_until=NULL,next_check_at=?,failures=?,last_error=?,last_success_at=IF(?,last_success_at,?),payload_json=IF(?,payload_json,?) WHERE id=? AND lease_token=?`,
             [
