@@ -40,6 +40,7 @@ export function validateProjectEnvironment(env: Record<string, any>) {
     'GOOGLE_AUTH_ENABLED',
     'SOCIAL_VIDEOS_ENABLED',
     'PROPERTY_DICTATION_ENABLED',
+    'IMPORTS_WORKER_ENABLED',
   ])
     if (![undefined, 'true', 'false'].includes(env[key]))
       throw Error(`${key} debe ser true o false.`);

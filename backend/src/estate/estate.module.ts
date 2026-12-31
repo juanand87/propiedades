@@ -1,4 +1,6 @@
 import { PropertyDictationService } from './property-dictation.service';
+import { ImportsService } from './imports.service';
+import { ImportsController } from './imports.controller';
 import { CompanyTeamService } from './company-team.service';
 import { CompanyTeamController } from './company-team.controller';
 import { InquiryWorkflowService } from './inquiry-workflow.service';
@@ -67,6 +69,7 @@ import {
     }),
   ],
   controllers: [
+    ImportsController,
     CommercialSummaryController,
     InquiryTasksController,
     InquiryWorkflowController,
@@ -90,6 +93,7 @@ import {
     MessagingController,
   ],
   providers: [
+    ImportsService,
     CommercialSummaryService,
     InquiryTasksService,
     InquiryNoticesService,
