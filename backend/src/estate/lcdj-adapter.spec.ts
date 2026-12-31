@@ -1,4 +1,5 @@
-import { normalizeLcdj } from './lcdj-adapter';
+import { normalizeLcdj,LcdjAdapter } from './lcdj-adapter';
+import {LcdjHttpService,ImportPageEnd} from './lcdj-http.service';
 import { publicImportIP } from './lcdj-http.service';
 const fixture = () => ({
   id: 42,
@@ -21,6 +22,8 @@ const fixture = () => ({
   },
 });
 describe('La Casa de Juana', () => {
+  it('termina listados múltiplos de 20 mediante el total de páginas',async()=>{const http={page:jest.fn().mockResolvedValue({items:Array.from({length:20},(_,i)=>({id:i+1,link:'https://lacasadejuana.cl/a',acf:{_project_meta_status:'available'}})),pages:1})};const adapter=new LcdjAdapter(http as unknown as LcdjHttpService);const r=await adapter.capture({url:'https://lacasadejuana.cl/',externalId:'discover:sale',signal:new AbortController().signal});expect(r.data.complete).toBe(true);expect(r.data.next_page).toBe(1);});
+  it('reinicia el cursor si el catálogo se acortó mientras se recorría',async()=>{const adapter=new LcdjAdapter({page:async()=>{throw new ImportPageEnd();}} as unknown as LcdjHttpService);expect((await adapter.capture({url:'https://lacasadejuana.cl/',externalId:'discover:sale',context:{next_page:90},signal:new AbortController().signal})).data).toMatchObject({complete:true,next_page:1,entries:[]});});
   it('normaliza hechos sin copiar la descripción del origen', () => {
     const p = normalizeLcdj(fixture());
     expect(p).toMatchObject({

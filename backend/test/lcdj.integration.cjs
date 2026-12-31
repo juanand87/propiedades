@@ -204,6 +204,11 @@ const { DataSource } = require('typeorm'),
         (i) => i.external_id === 'discover:sale',
       ),
     );
+    const scheduled=new ImportsService(db,new ConfigService({IMPORTS_WORKER_ENABLED:'true'}),adapter,publisher);
+    await db.query('UPDATE estate_import_sync_sources SET schedule_enabled=1 WHERE source_id=?',[sourceId]);
+    await db.query("UPDATE estate_import_items SET status='paused' WHERE source_id=? AND external_id='discover:rent'",[sourceId]);
+    for(let pass=0;pass<2;pass++){await db.query('UPDATE estate_import_runtime SET next_start_at=NULL WHERE id=1');await db.query('UPDATE estate_import_sources SET next_request_at=NULL WHERE id=?',[sourceId]);await scheduled.tick();}
+    const [discovered]=await db.query("SELECT p.publication_status FROM estate_import_sync_items si JOIN estate_import_items i ON i.id=si.item_id JOIN properties p ON p.id=si.property_id WHERE i.source_id=? AND i.external_id='sale:900002'",[sourceId]);check(discovered?.publication_status==='published');
     console.log(
       JSON.stringify({
         passed: true,
@@ -247,6 +252,7 @@ const { DataSource } = require('typeorm'),
       if (row.property_id)
         await db.query('DELETE FROM properties WHERE id=?', [row.property_id]);
     }
+    await db.query('UPDATE estate_import_sync_sources SET schedule_enabled=0 WHERE source_id=?',[sourceId]);
     await db.query(
       "UPDATE estate_import_sources SET status='pending',approved_at=NULL WHERE id=?",
       [sourceId],

@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { ImportAdapter, ImportResult } from './import-adapters';
-import { LcdjHttpService, ImportMissing } from './lcdj-http.service';
+import {
+  LcdjHttpService,
+  ImportMissing,
+  ImportPageEnd,
+} from './lcdj-http.service';
 export const LCDJ_ORIGIN = 'https://lacasadejuana.cl';
 export const record = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v)
@@ -144,10 +148,26 @@ export class LcdjAdapter implements ImportAdapter {
         throw Error('Página inválida.');
       const type =
         operation === 'sale' ? 'propiedades-venta' : 'propiedades-arriendo';
-      const raw = await this.http.json(
-        `/wp-json/wp/v2/${type}?per_page=20&page=${page}&orderby=id&order=asc&_fields=id,link,acf._project_meta_status`,
-        input.signal,
-      );
+      const path = `/wp-json/wp/v2/${type}?per_page=20&page=${page}&orderby=id&order=asc&_fields=id,link,acf._project_meta_status`;
+      let response: { items: unknown; pages?: number };
+      try {
+        response = this.http.page
+          ? await this.http.page(path, input.signal)
+          : { items: await this.http.json(path, input.signal) };
+      } catch (e) {
+        if (e instanceof ImportPageEnd)
+          return {
+            data: {
+              kind: 'discovery',
+              entries: [],
+              next_page: 1,
+              complete: true,
+              cycle_started: input.context?.cycle_started,
+            },
+          };
+        throw e;
+      }
+      const raw = response.items;
       if (!Array.isArray(raw)) throw Error('Listado inválido.');
       const entries = raw
         .map((v) => record(v))
@@ -165,8 +185,21 @@ export class LcdjAdapter implements ImportAdapter {
         data: {
           kind: 'discovery',
           entries,
-          next_page: raw.length === 20 ? page + 1 : 1,
-          complete: raw.length < 20,
+          next_page: (
+            response.pages !== undefined
+              ? page < response.pages
+              : raw.length === 20
+          )
+            ? page + 1
+            : 1,
+          complete:
+            response.pages !== undefined
+              ? page >= response.pages
+              : raw.length < 20,
+          cycle_started:
+            page === 1
+              ? new Date().toISOString()
+              : input.context?.cycle_started,
         },
       };
     }
