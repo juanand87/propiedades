@@ -1,0 +1,40 @@
+# Importaciones por plataforma y corredora
+
+## Instalación
+
+Ejecutar completo `database/IMPORTACIONES_PROPIEDADES.sql` únicamente en la BD `propiedades`. Es repetible, no modifica el catálogo existente y crea cuatro tablas: fuentes, fichas, coordinación de workers e historial. Registra La Casa de Juana como pendiente, sin asumir que utiliza Shopify y sin capturar su sitio.
+
+El panel **Administración → Importaciones** permite registrar fuentes, clasificarlas como Por analizar, Shopify, WordPress o A medida, documentar el análisis, pausar fuentes, registrar fichas externas y consultar programación e historial paginados. Solo el administrador puede acceder a sus endpoints.
+
+Por defecto el procesador está apagado. Para habilitar únicamente esta cola en el Web Service NestJS:
+
+```dotenv
+IMPORTS_WORKER_ENABLED=true
+```
+
+Guardar como Run time y desplegar después del SQL. No es necesario activar `SCHEDULED_JOBS_ENABLED` ni `INTEGRATIONS_ENABLED`. Mantener las demás integraciones aisladas. Si el worker está apagado, el panel sigue permitiendo preparar fuentes y fichas. El estado y su última señal se muestran en el panel.
+
+## Distribución y límites
+
+- Cada ficha se identifica por `(source_id, external_id)`, con URL de su dominio exacto. Registrarla de nuevo no duplica ni adelanta su revisión.
+- La primera revisión se distribuye mediante una fase reproducible entre ahora y 48 horas. Una captura correcta programa la siguiente 48 horas después de terminar. No hay barrido diario de todas las propiedades.
+- Un tick cada 15 segundos toma una única ficha vencida. Un slot global en MySQL, con transacciones y token de lease, coordina todas las instancias. La concurrencia global es uno.
+- Hay 10 segundos mínimos entre terminar una captura e iniciar otra; cada corredora tiene además una pausa configurable entre 10 y 3600 segundos, por defecto 30. La frecuencia efectiva también depende del tick y de la duración de las capturas.
+- Un lease dura 120 segundos. Las capturas tienen límite de 30 segundos; al caducar un lease por caída del proceso, otra instancia puede recuperar el trabajo. El token impide aceptar respuestas de un worker sustituido. La pausa o edición de una fuente descarta el resultado en curso.
+- Los errores esperan desde 5 minutos hasta 6 horas con jitter. Una ficha conserva sus datos anteriores y el último éxito. No se interpreta un error como propiedad vendida ni se retiran publicaciones.
+- Si el backend está apagado o el volumen supera la capacidad, las tareas quedan vencidas y se procesan gradualmente al volver; no se acelera mediante ráfagas. El panel muestra fichas vencidas y capacidad teórica por fuente. El cumplimiento de las 48 horas requiere dimensionar la capacidad global, tiempos de respuesta y límites permitidos por cada sitio.
+- Las horas se almacenan en UTC y se muestran en Chile. No utiliza temporizadores individuales por propiedad ni un cron de Vercel.
+
+## Adaptadores
+
+La interfaz `ImportAdapter` separa `platform` del `key` de implementación. La selección habitual será el adaptador de plataforma; `adapter_override` permite elegir una implementación revisada para una corredora concreta sin alterar las demás de esa plataforma. No se admite código JavaScript, selectores ejecutables ni credenciales arbitrarias desde el formulario.
+
+Esta entrega no contiene adaptadores de red. Shopify y WordPress son categorías, no conectores terminados. Una fuente solo puede activarse cuando su adaptador está registrado en código y el administrador confirma la revisión de acceso de esa fuente. Las fuentes pendientes o pausadas no consumen trabajo.
+
+Para cada corredora se analizarán sus condiciones, robots, feeds/API, catálogo, fichas y cambios de precio/estado. Un adaptador deberá respetar AbortSignal, robots y Retry-After; validar dominio, DNS y redirecciones; limitar tiempo, tamaño y solicitudes; evitar destinos privados y recursos heredados. Una ficha puede requerir varias solicitudes: el adaptador deberá mantener los límites también dentro de su captura. La política de red actual sigue cerrada a dominios de corredoras hasta implementar esa integración de forma explícita.
+
+Los resultados válidos se guardan como JSON de hasta 256 KB en una zona de preparación, no directamente en `properties`. La normalización, comparación de datos, detección entre fuentes, fotografías, moderación y publicación se integrarán al implementar la primera captura. No hay botón que simule una importación completada sin adaptador.
+
+## Validación
+
+`npm --prefix backend run build` y `node backend/test/imports.integration.cjs` (desde la raíz) ejecutan pruebas en la instancia descartable local 127.0.0.1:3317, cuyo datadir se verifica. Prueba SQL repetido, permisos, registro sin duplicados, dos workers, recuperación de lease, ciclo de 48 horas, pausas, backoff y resultados descartados al pausar. No hacen solicitudes externas ni usan la BD pública.

@@ -1,6 +1,7 @@
 "use client";
 import { HousePreloader } from "./HousePreloader";
 import { ProfessionalProfile } from "./ProfessionalProfile";
+import { ImportsAdmin } from "./ImportsAdmin";
 import { CompanyTeam } from "./CompanyTeam";
 import { LeadsWorkspace } from "./LeadsWorkspace";
 import { CommercialSummary } from "./CommercialSummary";
@@ -134,6 +135,7 @@ export function Workspace({ path }: { path: string[] }) {
     ...(isAdmin
       ? [
           { href: "anunciantes", name: "Anunciantes", icon: Users },
+          { href: "importaciones", name: "Importaciones", icon: Building2 },
           { href: "usuarios", name: "Usuarios", icon: Users },
           { href: "moderacion", name: "Moderación", icon: Eye },
           { href: "ejemplos", name: "Propiedades de ejemplo", icon: Images },
@@ -213,6 +215,8 @@ export function Workspace({ path }: { path: string[] }) {
           <LeadsWorkspace />
         ) : section === "visitas" ? (
           <Contacts visits />
+        ) : section === "importaciones" && isAdmin ? (
+          <ImportsAdmin />
         ) : section === "anunciantes" && isAdmin ? (
           <AdvertiserAdmin />
         ) : section === "usuarios" && isAdmin ? (
@@ -270,7 +274,7 @@ function Overview({ root }: { root: string }) {
         </Link>
       </div>
       <Notice error={error} />
-      <CommercialSummary root={root}/>
+      <CommercialSummary root={root} />
       <div className="stats-grid">
         {[
           ["Publicaciones", data?.total, House],
