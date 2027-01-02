@@ -214,6 +214,8 @@ const { DataSource } = require('typeorm'),
     await db.query("UPDATE estate_import_items SET status='paused' WHERE source_id=? AND external_id='discover:rent'",[sourceId]);
     for(let pass=0;pass<2;pass++){await db.query('UPDATE estate_import_runtime SET next_start_at=NULL WHERE id=1');await db.query('UPDATE estate_import_sources SET next_request_at=NULL WHERE id=?',[sourceId]);await scheduled.tick();}
     const [discovered]=await db.query("SELECT p.publication_status FROM estate_import_sync_items si JOIN estate_import_items i ON i.id=si.item_id JOIN properties p ON p.id=si.property_id WHERE i.source_id=? AND i.external_id='sale:900002'",[sourceId]);check(discovered?.publication_status==='published');
+    const progress=(await scheduled.overview(admin)).sources.find(s=>s.id===sourceId).discovery_progress.find(p=>p.operation==='sale');
+    check(progress.order==='newest'&&progress.pages_reviewed===1&&progress.properties_seen===1&&progress.properties_found===1&&progress.complete);
     console.log(
       JSON.stringify({
         passed: true,

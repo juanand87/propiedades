@@ -12,7 +12,13 @@ import { ConfigService } from '@nestjs/config';
 import { DataSource } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { Actor, admin, text, uuid, choice } from './rules';
-import { LcdjAdapter, LCDJ_ORIGIN, record, LcdjProperty } from './lcdj-adapter';
+import {
+  LcdjAdapter,
+  LCDJ_ORIGIN,
+  LCDJ_DISCOVERY_VERSION,
+  record,
+  LcdjProperty,
+} from './lcdj-adapter';
 import { LcdjPublisher, PreparedLcdj } from './lcdj-publisher.service';
 import { lcdjSchema } from './lcdj-schema';
 import { importCoreSchema } from './import-core-schema';
@@ -232,6 +238,46 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
           'SELECT * FROM estate_import_sync_sources',
         )
       : [];
+    const discoveries = await this.db.query<
+      {
+        source_id: string;
+        external_id: string;
+        status: string;
+        last_success_at: Date | null;
+        next_check_at: Date;
+        last_error: string | null;
+        payload_json: string | null;
+      }[]
+    >(
+      "SELECT source_id,external_id,status,last_success_at,next_check_at,last_error,payload_json FROM estate_import_items WHERE external_id IN ('discover:sale','discover:rent')",
+    );
+    const discoveryProgress = discoveries.map((d) => {
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = record(JSON.parse(d.payload_json || '{}'));
+      } catch {
+        /* Legacy/empty state has no measurable progress. */
+      }
+      const current = payload.scan_version === LCDJ_DISCOVERY_VERSION;
+      return {
+        source_id: d.source_id,
+        operation: d.external_id === 'discover:sale' ? 'sale' : 'rent',
+        status: d.status,
+        last_success_at: d.last_success_at,
+        next_check_at: d.next_check_at,
+        last_error: d.last_error,
+        order: current ? 'newest' : 'pending_restart',
+        pages_reviewed: current ? Number(payload.pages_reviewed) || 0 : 0,
+        total_pages:
+          current && payload.total_pages != null
+            ? Number(payload.total_pages)
+            : null,
+        properties_seen: current ? Number(payload.properties_seen) || 0 : 0,
+        properties_found: current ? Number(payload.properties_found) || 0 : 0,
+        complete: current && payload.complete === true,
+        cycle_started: current ? payload.cycle_started : null,
+      };
+    });
     return {
       sync_ready,
       worker_enabled: this.workerEnabled,
@@ -244,6 +290,9 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
       runtime,
       sources: sources.map((s) => ({
         ...s,
+        discovery_progress: discoveryProgress.filter(
+          (d) => d.source_id === s.id,
+        ),
         schedule_enabled: !!schedules.find((v) => v.source_id === s.id)
           ?.schedule_enabled,
         adapter_ready: !!this.adapter(s),
@@ -687,13 +736,21 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
               const entries = Array.isArray(result.data.entries)
                 ? result.data.entries
                 : [];
+              let position = 0;
               for (const v of entries) {
                 const e = record(v);
                 const url = importItemUrl(e.url, source.origin);
                 const id = randomUUID();
                 await tx.query(
                   'INSERT INTO estate_import_items(id,source_id,external_id,url,next_check_at) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE url=VALUES(url)',
-                  [id, source.id, text(e.external_id, 180), url, now],
+                  // Preserve newest-first order within a page, instead of UUID order.
+                  [
+                    id,
+                    source.id,
+                    text(e.external_id, 180),
+                    url,
+                    new Date(now.getTime() + position++ * 1000),
+                  ],
                 );
               }
             } else if (prepared && this.publisher) {
