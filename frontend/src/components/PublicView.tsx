@@ -266,7 +266,7 @@ function Home() {
     [error, setError] = useState(""),
     [loading, setLoading] = useState(true);
   useEffect(() => {
-    request("/properties?limit=6")
+    request("/properties?limit=6&sort=newest")
       .then((r) => setItems(r.items))
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
