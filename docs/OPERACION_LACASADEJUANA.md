@@ -35,3 +35,8 @@ Un lease dura cinco minutos y la captura dispone de cuatro minutos. Si una fuent
 `backend/test/lcdj.integration.cjs`: entorno QA local verificado, respuestas ficticias; publica, actualiza, reintenta, despublica por estado y 404 confirmado, respeta archivadas y comprueba que la programación sigue apagada.
 
 `backend/test/lcdj.live-local.cjs`: consultas públicas reales con política de red habilitada y publicación de dos muestras exclusivamente en el MySQL QA local. No usa la BD pública.
+# Recorrido desde los anuncios recientes y progreso
+
+El descubrimiento ordena por fecha de publicación descendente. Conserva una fecha de corte durante cada ciclo para reducir desplazamientos de páginas por anuncios nuevos. El cursor tiene versión: al cambiar desde el recorrido ascendente se reinicia automáticamente en la primera página sin borrar anuncios existentes ni sus enlaces. Las propiedades nuevas conservan el orden de la página al entrar en la cola.
+
+El panel muestra por separado venta y arriendo: páginas revisadas/total, anuncios revisados, propiedades disponibles encontradas (identificadores únicos dentro del ciclo), inicio, próxima revisión, errores y estado de finalización. Los contadores se conservan si falla una petición y se reinician al comenzar el siguiente ciclo. Encontradas no significa publicadas: la validación y la importación se ejecutan después, con los límites habituales. El progreso usa el JSON persistente de las tareas existentes; no requiere una migración SQL nueva.

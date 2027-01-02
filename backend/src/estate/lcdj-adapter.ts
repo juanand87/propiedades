@@ -6,6 +6,7 @@ import {
   ImportPageEnd,
 } from './lcdj-http.service';
 export const LCDJ_ORIGIN = 'https://lacasadejuana.cl';
+export const LCDJ_DISCOVERY_VERSION = 2;
 export const record = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v)
     ? (v as Record<string, unknown>)
@@ -143,12 +144,31 @@ export class LcdjAdapter implements ImportAdapter {
             ? 'rent'
             : null;
       if (!operation) throw Error('Descubrimiento inválido.');
-      const page = Math.max(1, Number(input.context?.next_page) || 1);
+      // A changed ordering must restart at page one, never reuse an ascending cursor.
+      const continuing =
+        input.context?.scan_version === LCDJ_DISCOVERY_VERSION &&
+        Number(input.context?.next_page) > 1 &&
+        typeof input.context?.cycle_started === 'string' &&
+        Number.isFinite(Date.parse(input.context.cycle_started));
+      const page = continuing ? Number(input.context?.next_page) : 1;
       if (!Number.isInteger(page) || page > 10000)
         throw Error('Página inválida.');
+      const cycleStarted = continuing
+        ? String(input.context!.cycle_started)
+        : new Date().toISOString();
+      const previousIds =
+        continuing && Array.isArray(input.context?.found_ids)
+          ? input.context.found_ids.filter(
+              (id): id is number => Number.isSafeInteger(id) && Number(id) > 0,
+            )
+          : [];
+      const previousSeen = continuing
+        ? Number(input.context?.properties_seen) || 0
+        : 0;
       const type =
         operation === 'sale' ? 'propiedades-venta' : 'propiedades-arriendo';
-      const path = `/wp-json/wp/v2/${type}?per_page=20&page=${page}&orderby=id&order=asc&_fields=id,link,acf._project_meta_status`;
+      // Keep one cutoff throughout the cycle so newly published posts do not shift pages.
+      const path = `/wp-json/wp/v2/${type}?per_page=20&page=${page}&orderby=date&order=desc&before=${encodeURIComponent(cycleStarted)}&_fields=id,link,acf._project_meta_status`;
       let response: { items: unknown; pages?: number };
       try {
         response = this.http.page
@@ -162,7 +182,13 @@ export class LcdjAdapter implements ImportAdapter {
               entries: [],
               next_page: 1,
               complete: true,
-              cycle_started: input.context?.cycle_started,
+              scan_version: LCDJ_DISCOVERY_VERSION,
+              cycle_started: cycleStarted,
+              pages_reviewed: page - 1,
+              total_pages: page - 1,
+              properties_seen: previousSeen,
+              properties_found: new Set(previousIds).size,
+              found_ids: previousIds,
             },
           };
         throw e;
@@ -181,9 +207,21 @@ export class LcdjAdapter implements ImportAdapter {
           external_id: operation + ':' + String(v.id),
           url: String(v.link),
         }));
+      const foundIds = [
+        ...new Set([
+          ...previousIds,
+          ...entries.map((e) => Number(e.external_id.split(':')[1])),
+        ]),
+      ];
       return {
         data: {
           kind: 'discovery',
+          scan_version: LCDJ_DISCOVERY_VERSION,
+          pages_reviewed: page,
+          total_pages: response.pages ?? (raw.length < 20 ? page : null),
+          properties_seen: previousSeen + raw.length,
+          properties_found: foundIds.length,
+          found_ids: foundIds,
           entries,
           next_page: (
             response.pages !== undefined
@@ -196,10 +234,7 @@ export class LcdjAdapter implements ImportAdapter {
             response.pages !== undefined
               ? page >= response.pages
               : raw.length < 20,
-          cycle_started:
-            page === 1
-              ? new Date().toISOString()
-              : input.context?.cycle_started,
+          cycle_started: cycleStarted,
         },
       };
     }

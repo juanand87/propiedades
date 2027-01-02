@@ -17,6 +17,20 @@ type Source = {
   properties_imported: number;
   properties_published: number;
   discovery_tasks: number;
+  discovery_progress?: {
+    operation: string;
+    status: string;
+    last_error: string | null;
+    last_success_at: string | null;
+    next_check_at: string;
+    order: string;
+    pages_reviewed: number;
+    total_pages: number | null;
+    properties_seen: number;
+    properties_found: number;
+    complete: boolean;
+    cycle_started: string | null;
+  }[];
   due: number;
   leased: number;
   next_check_at: string | null;
@@ -495,6 +509,71 @@ export function ImportsAdmin() {
           {data?.sources.map((s) => (
             <article className="panel-card" key={s.id}>
               <h3>{s.name}</h3>
+              {!!s.discovery_progress?.length && (
+                <div className="panel-card">
+                  <h4>Avance del recorrido · más recientes primero</h4>
+                  <p>
+                    Las propiedades encontradas se validan antes de publicarse.
+                    El estado se actualiza cada 30 segundos.
+                  </p>
+                  {s.discovery_progress.map((p) => (
+                    <div key={p.operation} style={{ marginBlock: "1rem" }}>
+                      <strong>
+                        {p.operation === "sale" ? "Venta" : "Arriendo"} ·{" "}
+                        {p.order !== "newest"
+                          ? "Preparando recorrido desde las más recientes"
+                          : p.complete
+                            ? "Recorrido completo"
+                            : p.status === "paused" ||
+                                s.status !== "active" ||
+                                !s.schedule_enabled ||
+                                !data.worker_enabled
+                              ? "En pausa"
+                              : p.status === "leased"
+                                ? "Revisando página"
+                                : "En curso"}
+                      </strong>
+                      <p>
+                        {p.pages_reviewed}{" "}
+                        {p.total_pages !== null ? `de ${p.total_pages} ` : ""}
+                        páginas revisadas · {p.properties_seen} anuncios
+                        revisados ·{" "}
+                        <strong>
+                          {p.properties_found} propiedades disponibles
+                          encontradas
+                        </strong>
+                      </p>
+                      {p.total_pages !== null && p.total_pages > 0 && (
+                        <progress
+                          aria-label={`Páginas revisadas de ${p.operation === "sale" ? "venta" : "arriendo"}`}
+                          max={p.total_pages}
+                          value={
+                            p.complete
+                              ? p.total_pages
+                              : Math.min(p.pages_reviewed, p.total_pages)
+                          }
+                          style={{
+                            width: "100%",
+                            accentColor: "var(--primary, #005cff)",
+                          }}
+                        />
+                      )}
+                      {p.cycle_started && (
+                        <small>
+                          Inicio del recorrido: {date(p.cycle_started)} ·{" "}
+                          {p.complete ? "Próximo recorrido" : "Próxima página"}:{" "}
+                          {date(p.next_check_at)}
+                        </small>
+                      )}
+                      {p.last_error && (
+                        <p role="status">
+                          {p.last_error} El avance anterior se conserva.
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
               <a href={s.origin} target="_blank" rel="noreferrer">
                 {s.origin}
               </a>
