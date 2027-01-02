@@ -143,16 +143,14 @@ describe('La Casa de Juana', () => {
   });
   it('termina listados múltiplos de 20 mediante el total de páginas', async () => {
     const http = {
-      page: jest
-        .fn()
-        .mockResolvedValue({
-          items: Array.from({ length: 20 }, (_, i) => ({
-            id: i + 1,
-            link: 'https://lacasadejuana.cl/a',
-            acf: { _project_meta_status: 'available' },
-          })),
-          pages: 1,
-        }),
+      page: jest.fn().mockResolvedValue({
+        items: Array.from({ length: 20 }, (_, i) => ({
+          id: i + 1,
+          link: 'https://lacasadejuana.cl/a',
+          acf: { _project_meta_status: 'available' },
+        })),
+        pages: 1,
+      }),
     };
     const adapter = new LcdjAdapter(http as unknown as LcdjHttpService);
     const r = await adapter.capture({
@@ -212,6 +210,21 @@ describe('La Casa de Juana', () => {
     expect(normalizeLcdj(f).available).toBe(false);
     f.acf._project_meta_status = 'unknown';
     expect(normalizeLcdj(f).available).toBe(false);
+  });
+  it('importa cantidades explícitas de estacionamientos y bodegas sin inventarlas', () => {
+    const f = fixture();
+    for (const [detail, parking, storage_rooms] of [
+      ['5d+3b | 4 estac | 167/352 m2', 4, null],
+      ['2d+2b | 2 estacionamientos+1 bodega | 80/90 m2', 2, 1],
+      ['2d+2b | 1estac+2bod | 80/90 m2', 1, 2],
+      ['2d+2b | estac+bod | 80/90 m2', null, null],
+      ['2d+2b | sin estacionamiento, sin bodega | 80/90 m2', 0, 0],
+      ['2d+2b | 3 estac de visitas | 80/90 m2', null, null],
+      ['2d+2b | 3 estac. de visita | 80/90 m2', null, null],
+    ] as const) {
+      f.acf.detalles_principales = detail;
+      expect(normalizeLcdj(f)).toMatchObject({ parking, storage_rooms });
+    }
   });
   it('rechaza precio inválido, datos incompletos e imagen ajena', () => {
     for (const change of [

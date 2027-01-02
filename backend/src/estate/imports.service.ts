@@ -155,6 +155,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     const installed = await this.syncReady();
     return {
       adapter: 'lcdj-wordpress-v1',
+      property_mapping_version: 2,
       installed,
       worker_enabled: this.workerEnabled,
       source: installed
@@ -611,7 +612,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
         .map((s) => s.id);
       if (!eligible.length) return null;
       const rows = await tx.query<ItemRow[]>(
-        `SELECT i.* FROM estate_import_items i JOIN estate_import_sources s ON s.id=i.source_id WHERE i.source_id IN (?) AND ((i.status='queued' AND i.next_check_at<=?) OR (i.status='leased' AND i.lease_until<=?)) ${syncReady ? `AND ((${this.workerEnabled ? 1 : 0}=1 AND (COALESCE(s.adapter_override,'')<>'lcdj-wordpress-v1' OR EXISTS(SELECT 1 FROM estate_import_sync_sources ss WHERE ss.source_id=s.id AND ss.schedule_enabled=1))) OR EXISTS(SELECT 1 FROM estate_import_sync_items si WHERE si.item_id=i.id AND si.manual_requested=1))` : ''} ORDER BY i.next_check_at,i.id LIMIT 1 FOR UPDATE`,
+        `SELECT i.* FROM estate_import_items i JOIN estate_import_sources s ON s.id=i.source_id WHERE i.source_id IN (?) AND ((i.status='queued' AND i.next_check_at<=?) OR (i.status='leased' AND i.lease_until<=?)) ${syncReady ? `AND ((${this.workerEnabled ? 1 : 0}=1 AND (COALESCE(s.adapter_override,'')<>'lcdj-wordpress-v1' OR EXISTS(SELECT 1 FROM estate_import_sync_sources ss WHERE ss.source_id=s.id AND ss.schedule_enabled=1))) OR EXISTS(SELECT 1 FROM estate_import_sync_items si WHERE si.item_id=i.id AND si.manual_requested=1))` : ''} ORDER BY ${syncReady ? 'EXISTS(SELECT 1 FROM estate_import_sync_items manual WHERE manual.item_id=i.id AND manual.manual_requested=1) DESC,' : ''} i.next_check_at,i.id LIMIT 1 FOR UPDATE`,
         [eligible, now, now],
       );
       const item = rows[0];

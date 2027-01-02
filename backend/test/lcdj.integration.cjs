@@ -63,7 +63,7 @@ const { DataSource } = require('typeorm'),
       acf: {
         _project_meta_status: mode,
         _project_meta_price: price,
-        detalles_principales: '2d+1b | 60/70 m2',
+        detalles_principales: '2d+1b | 2 estac+1 bod | 60/70 m2',
       },
       _embedded: {
         'wp:featuredmedia': [
@@ -140,6 +140,7 @@ const { DataSource } = require('typeorm'),
       first.property_id,
     ]);
     check(p.publication_status === 'published' && p.price_unit === 'UF');
+    check(p.parking === 2 && p.storage_rooms === 1);
     check(
       p.commune_id && p.built_area === '70.0000' && p.usable_area === '60.0000',
     );
@@ -216,6 +217,15 @@ const { DataSource } = require('typeorm'),
     const [discovered]=await db.query("SELECT p.publication_status FROM estate_import_sync_items si JOIN estate_import_items i ON i.id=si.item_id JOIN properties p ON p.id=si.property_id WHERE i.source_id=? AND i.external_id='sale:900002'",[sourceId]);check(discovered?.publication_status==='published');
     const progress=(await scheduled.overview(admin)).sources.find(s=>s.id===sourceId).discovery_progress.find(p=>p.operation==='sale');
     check(progress.order==='newest'&&progress.pages_reviewed===1&&progress.properties_seen===1&&progress.properties_found===1&&progress.complete);
+    // An operator repair runs before older ordinary jobs, with the same global slot.
+    await db.query("UPDATE estate_import_items SET next_check_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE source_id=? AND external_id='discover:sale'",[sourceId]);
+    const [manual]=await db.query("SELECT id FROM estate_import_items WHERE source_id=? AND external_id='sale:900002'",[sourceId]);
+    await db.query('UPDATE estate_import_items SET next_check_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE id=?',[manual.id]);
+    await db.query('UPDATE estate_import_sync_items SET manual_requested=1 WHERE item_id=?',[manual.id]);
+    await db.query('UPDATE estate_import_runtime SET next_start_at=NULL WHERE id=1');await db.query('UPDATE estate_import_sources SET next_request_at=NULL WHERE id=?',[sourceId]);
+    const repair=await scheduled.claim();check(repair?.item.id===manual.id);
+    await db.query("UPDATE estate_import_items SET status='queued',lease_token=NULL,lease_until=NULL WHERE id=?",[manual.id]);
+    await db.query('UPDATE estate_import_runtime SET item_id=NULL,lease_token=NULL,lease_until=NULL,next_start_at=NULL WHERE id=1 AND lease_token=?',[repair.token]);
     console.log(
       JSON.stringify({
         passed: true,

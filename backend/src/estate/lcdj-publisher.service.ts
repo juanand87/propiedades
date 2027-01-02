@@ -169,7 +169,7 @@ export class LcdjPublisher {
         ],
       );
     await tx.query(
-      "UPDATE properties SET title=?,description=?,type_id=?,operation_type=?,price_amount=?,price_unit=?,region_id=?,commune_id=?,neighborhood=?,built_area=?,usable_area=?,land_area=?,bedrooms=?,bathrooms=?,availability='available',publication_status='published',published_at=COALESCE(published_at,?),updated_at=?,revision=revision+1 WHERE id=? AND advertiser_id=?",
+      "UPDATE properties SET title=?,description=?,type_id=?,operation_type=?,price_amount=?,price_unit=?,region_id=?,commune_id=?,neighborhood=?,built_area=?,usable_area=?,land_area=?,bedrooms=?,bathrooms=?,parking=?,storage_rooms=?,availability='available',publication_status='published',published_at=COALESCE(published_at,?),updated_at=?,revision=revision+1 WHERE id=? AND advertiser_id=?",
       [
         d.title,
         description,
@@ -185,6 +185,8 @@ export class LcdjPublisher {
         d.land_area,
         d.bedrooms,
         d.bathrooms,
+        d.parking ?? null,
+        d.storage_rooms ?? null,
         now,
         now,
         id,
