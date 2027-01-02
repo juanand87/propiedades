@@ -18,6 +18,8 @@ Se validan UF, operación venta/arriendo, casa/departamento, dormitorios, baños
 
 Estacionamientos y bodegas se guardan cuando `detalles_principales` contiene una cantidad explícita (por ejemplo, `4 estac` o `2 estac+1 bod`). `Sin estacionamiento/bodega` se guarda como cero. Las menciones sin cantidad y los estacionamientos de visitas quedan sin especificar. Estos campos usan las columnas existentes y no requieren SQL nuevo. La importación de imágenes sigue limitada a una portada optimizada; no incorpora la galería completa del origen.
 
+Las fichas cuyo tipo en origen es `townhouse` se clasifican como casa, conservando su título y el enlace original. Las ubicaciones que usan un barrio como comuna siguen pendientes de validación; no se sustituye automáticamente Chicureo por una comuna sin evidencia inequívoca.
+
 ## Sincronización posterior
 
 - `available` + ficha válida: publicar nueva o actualizar la importada, conservando ID, favoritos y consultas. Reintentar no duplica anuncios.

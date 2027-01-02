@@ -60,7 +60,7 @@ export function normalizeLcdj(raw: unknown): LcdjProperty {
   const type =
     parts[1] === 'departamento'
       ? 'apartment'
-      : parts[1] === 'casa'
+      : ['casa', 'townhouse'].includes(parts[1])
         ? 'house'
         : null;
   if (!operation || !type) throw Error('Tipo de propiedad pendiente de mapeo.');

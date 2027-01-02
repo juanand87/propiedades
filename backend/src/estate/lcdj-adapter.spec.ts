@@ -211,6 +211,10 @@ describe('La Casa de Juana', () => {
     f.acf._project_meta_status = 'unknown';
     expect(normalizeLcdj(f).available).toBe(false);
   });
+  it('importa townhouse como casa y conserva las superficies construida y de terreno',()=>{
+    const f=fixture();f.link=f.link.replace('/departamento/','/townhouse/');
+    expect(normalizeLcdj(f)).toMatchObject({type_id:'house',built_area:150,land_area:170,usable_area:null});
+  });
   it('importa cantidades explícitas de estacionamientos y bodegas sin inventarlas', () => {
     const f = fixture();
     for (const [detail, parking, storage_rooms] of [
