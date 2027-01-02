@@ -13,6 +13,10 @@ type Source = {
   notes: string;
   revision: number;
   total: number;
+  properties_registered: number;
+  properties_imported: number;
+  properties_published: number;
+  discovery_tasks: number;
   due: number;
   leased: number;
   next_check_at: string | null;
@@ -22,6 +26,8 @@ type Source = {
 };
 type Summary = {
   worker_enabled: boolean;
+  processor_revision: number;
+  processor_setting: string;
   sync_ready: boolean;
   cycle_hours: number;
   global_concurrency: number;
@@ -88,29 +94,37 @@ export function ImportsAdmin() {
   }, []);
   useEffect(() => {
     let alive = true;
-    request("/admin/imports")
-      .then((r) => {
-        if (alive) setData(r);
-      })
-      .catch((e) => {
-        if (alive) setError(e.message);
-      });
+    const poll = () =>
+      request("/admin/imports")
+        .then((r) => {
+          if (alive) setData(r);
+        })
+        .catch((e) => {
+          if (alive) setError(e.message);
+        });
+    void poll();
+    const timer = setInterval(poll, 30000);
     return () => {
       alive = false;
+      clearInterval(timer);
     };
   }, []);
   useEffect(() => {
     if (!sourceId) return;
     let alive = true;
-    request(`/admin/imports/sources/${sourceId}?page=${page}`)
-      .then((r) => {
-        if (alive) setItems(r);
-      })
-      .catch((e) => {
-        if (alive) setError(e.message);
-      });
+    const poll = () =>
+      request(`/admin/imports/sources/${sourceId}?page=${page}`)
+        .then((r) => {
+          if (alive) setItems(r);
+        })
+        .catch((e) => {
+          if (alive) setError(e.message);
+        });
+    void poll();
+    const timer = setInterval(poll, 30000);
     return () => {
       alive = false;
+      clearInterval(timer);
     };
   }, [sourceId, page]);
   async function refresh() {
@@ -184,12 +198,72 @@ export function ImportsAdmin() {
             <div className="stat-card">
               <strong>{data.worker_enabled ? "Encendido" : "Apagado"}</strong>
               <span>Procesador de cola</span>
+              <button
+                className="button outline"
+                disabled={busy}
+                onClick={() =>
+                  void action(async () => {
+                    if (!data.processor_revision)
+                      await send("/admin/imports/lcdj/install", {});
+                    const fresh = (await request("/admin/imports")) as Summary;
+                    await send("/admin/imports/processor", {
+                      enabled: !data.worker_enabled,
+                      revision: fresh.processor_revision,
+                    });
+                    setNotice(
+                      data.worker_enabled
+                        ? "Procesador apagado. Las tareas conservan su programación."
+                        : "Procesador encendido. Se procesarán las fuentes activas con actualización habilitada.",
+                    );
+                  })
+                }
+              >
+                {data.worker_enabled
+                  ? "Apagar procesador"
+                  : "Encender procesador"}
+              </button>
             </div>
             <div className="stat-card">
               <strong>
-                {data.sources.reduce((n, s) => n + Number(s.total), 0)}
+                {data.sources.reduce(
+                  (n, s) => n + Number(s.properties_imported),
+                  0,
+                )}
               </strong>
-              <span>Fichas registradas</span>
+              <span>Propiedades importadas</span>
+            </div>
+            <div className="stat-card">
+              <strong>
+                {data.sources.reduce(
+                  (n, s) => n + Number(s.properties_published),
+                  0,
+                )}
+              </strong>
+              <span>Propiedades publicadas</span>
+            </div>
+            <div className="stat-card">
+              <strong>
+                {data.sources.reduce(
+                  (n, s) =>
+                    n +
+                    Math.max(
+                      0,
+                      Number(s.properties_registered) -
+                        Number(s.properties_imported),
+                    ),
+                  0,
+                )}
+              </strong>
+              <span>Fichas aún sin importar</span>
+            </div>
+            <div className="stat-card">
+              <strong>
+                {data.sources.reduce(
+                  (n, s) => n + Number(s.discovery_tasks),
+                  0,
+                )}
+              </strong>
+              <span>Tareas de descubrimiento (venta y arriendo)</span>
             </div>
           </div>
           <div className="panel-card">
@@ -435,7 +509,18 @@ export function ImportsAdmin() {
                 }
               </p>
               <p>
-                {s.total} fichas · {Number(s.due || 0)} vencidas ·{" "}
+                {Number(s.properties_imported)} importadas ·{" "}
+                {Number(s.properties_published)} publicadas ·{" "}
+                {Math.max(
+                  0,
+                  Number(s.properties_registered) -
+                    Number(s.properties_imported),
+                )}{" "}
+                fichas aún sin importar
+              </p>
+              <p>
+                {Number(s.discovery_tasks)} tareas de descubrimiento ·{" "}
+                {Number(s.due || 0)} tareas pendientes de ejecutar ·{" "}
                 {Number(s.leased || 0)} en revisión
               </p>
               <p>
@@ -453,7 +538,7 @@ export function ImportsAdmin() {
                 {s.capacity_48h} fichas/48 h; la pausa global, duración y otras
                 fuentes reducen esta capacidad.
               </small>
-              {Number(s.total) > s.capacity_48h && (
+              {Number(s.properties_registered) > s.capacity_48h && (
                 <p role="alert">
                   La cantidad de fichas supera la capacidad de esta fuente. Debe
                   ajustarse antes de habilitarla.
@@ -606,10 +691,19 @@ export function ImportsAdmin() {
               Registrar ficha
             </button>
           </form>
-          <p>{items?.total ?? 0} fichas · horas mostradas en Chile</p>
+          <p>
+            {items?.total ?? 0} tareas programadas (fichas y descubrimiento) ·
+            horas mostradas en Chile · actualización del estado cada 30 segundos
+          </p>
           {items?.items.map((i) => (
             <div className="panel-card" key={i.id}>
-              <strong>{i.external_id}</strong>
+              <strong>
+                {i.external_id === "discover:sale"
+                  ? "Descubrir propiedades en venta"
+                  : i.external_id === "discover:rent"
+                    ? "Descubrir propiedades en arriendo"
+                    : i.external_id}
+              </strong>
               {i.slug && (
                 <p>
                   <a

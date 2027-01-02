@@ -16,6 +16,7 @@ import { LcdjAdapter, LCDJ_ORIGIN, record, LcdjProperty } from './lcdj-adapter';
 import { LcdjPublisher, PreparedLcdj } from './lcdj-publisher.service';
 import { lcdjSchema } from './lcdj-schema';
 import { importCoreSchema } from './import-core-schema';
+import { processorSchema } from './import-processor';
 import {
   ImportAdapter,
   ImportResult,
@@ -66,6 +67,8 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
   private busy = false;
   private stopping = false;
   private abort?: AbortController;
+  private processorOverride: boolean | null = null;
+  private processorRevision = 0;
   constructor(
     readonly db: DataSource,
     private config: ConfigService,
@@ -81,7 +84,53 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     return Number(r.n) === 4;
   }
   get workerEnabled() {
-    return this.config.get('IMPORTS_WORKER_ENABLED') === 'true';
+    return (
+      this.processorOverride ??
+      this.config.get('IMPORTS_WORKER_ENABLED') === 'true'
+    );
+  }
+  private async refreshProcessor() {
+    const [present] = await this.db.query<{ n: number }[]>(
+      "SELECT COUNT(*) n FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='estate_import_processor'",
+    );
+    if (!Number(present.n)) {
+      this.processorOverride = null;
+      this.processorRevision = 0;
+      return;
+    }
+    const [state] = await this.db.query<
+      { enabled: number | null; revision: number }[]
+    >('SELECT enabled,revision FROM estate_import_processor WHERE id=1');
+    this.processorOverride =
+      state?.enabled == null ? null : !!Number(state.enabled);
+    this.processorRevision = Number(state?.revision || 0);
+  }
+  async setProcessor(u: Actor, b: ImportInput) {
+    admin(u);
+    await this.schema();
+    if (typeof b.enabled !== 'boolean')
+      throw new BadRequestException(
+        'Indica si quieres encender o apagar el procesador.',
+      );
+    for (const sql of processorSchema) await this.db.query(sql);
+    await this.db.transaction(async (tx) => {
+      const [state] = await tx.query<{ revision: number }[]>(
+        'SELECT revision FROM estate_import_processor WHERE id=1 FOR UPDATE',
+      );
+      if (Number(b.revision) !== state.revision)
+        throw new ConflictException(
+          'El procesador cambió. Recarga su estado antes de guardar.',
+        );
+      await tx.query(
+        'UPDATE estate_import_processor SET enabled=?,revision=revision+1,updated_at=UTC_TIMESTAMP() WHERE id=1',
+        [b.enabled ? 1 : 0],
+      );
+    });
+    await this.refreshProcessor();
+    return {
+      worker_enabled: this.workerEnabled,
+      processor_revision: this.processorRevision,
+    };
   }
   async installLcdj(u: Actor) {
     admin(u);
@@ -90,12 +139,13 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     );
     if (db.name !== 'propiedades')
       throw new BadRequestException('BD de otro proyecto.');
-    for (const sql of [...importCoreSchema, ...lcdjSchema])
+    for (const sql of [...importCoreSchema, ...lcdjSchema, ...processorSchema])
       await this.db.query(sql);
     return { installed: true, automatic_schedule_changed: false };
   }
   async lcdjStatus(u: Actor) {
     admin(u);
+    await this.refreshProcessor();
     const installed = await this.syncReady();
     return {
       adapter: 'lcdj-wordpress-v1',
@@ -115,11 +165,13 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     if (this.workerEnabled || this.lcdj) {
       this.timer = setInterval(
         () =>
-          void this.tick().catch(() =>
-            console.error(
-              'Imports worker: operación no completada; revisar esquema y BD.',
+          void this.refreshProcessor()
+            .then(() => this.tick())
+            .catch(() =>
+              console.error(
+                'Imports worker: operación no completada; revisar esquema y BD.',
+              ),
             ),
-          ),
         15000,
       );
       this.timer.unref();
@@ -155,6 +207,8 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
   async overview(u: Actor) {
     admin(u);
     await this.schema();
+    await this.refreshProcessor();
+    const sync_ready = await this.syncReady();
     const sources = await this.db.query<
       (SourceRow & {
         total: number;
@@ -162,14 +216,17 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
         leased: number;
         next_check_at: Date | null;
         last_success_at: Date | null;
+        properties_registered: number;
+        properties_imported: number;
+        properties_published: number;
+        discovery_tasks: number;
       })[]
     >(
-      `SELECT s.*,COUNT(i.id) total,SUM(i.status='queued' AND i.next_check_at<=UTC_TIMESTAMP()) due,SUM(i.status='leased') leased,MIN(CASE WHEN i.status='queued' THEN i.next_check_at ELSE NULL END) next_check_at,MAX(i.last_success_at) last_success_at FROM estate_import_sources s LEFT JOIN estate_import_items i ON i.source_id=s.id GROUP BY s.id ORDER BY s.name`,
+      `SELECT s.*,COUNT(i.id) total,COALESCE(SUM(i.external_id NOT LIKE 'discover:%'),0) properties_registered,COALESCE(SUM(i.external_id LIKE 'discover:%'),0) discovery_tasks,${sync_ready ? 'COUNT(si.property_id)' : '0'} properties_imported,${sync_ready ? "COALESCE(SUM(p.publication_status='published'),0)" : '0'} properties_published,SUM(i.status='queued' AND i.next_check_at<=UTC_TIMESTAMP()) due,SUM(i.status='leased') leased,MIN(CASE WHEN i.status='queued' THEN i.next_check_at ELSE NULL END) next_check_at,MAX(i.last_success_at) last_success_at FROM estate_import_sources s LEFT JOIN estate_import_items i ON i.source_id=s.id ${sync_ready ? 'LEFT JOIN estate_import_sync_items si ON si.item_id=i.id LEFT JOIN properties p ON p.id=si.property_id' : ''} GROUP BY s.id ORDER BY s.name`,
     );
     const [runtime] = await this.db.query<Record<string, unknown>[]>(
       'SELECT last_tick_at,lease_until,next_start_at FROM estate_import_runtime WHERE id=1',
     );
-    const sync_ready = await this.syncReady();
     const schedules = sync_ready
       ? await this.db.query<{ source_id: string; schedule_enabled: number }[]>(
           'SELECT * FROM estate_import_sync_sources',
@@ -178,6 +235,9 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     return {
       sync_ready,
       worker_enabled: this.workerEnabled,
+      processor_revision: this.processorRevision,
+      processor_setting:
+        this.processorOverride === null ? 'environment' : 'panel',
       cycle_hours: 48,
       global_concurrency: 1,
       global_gap_seconds: 10,

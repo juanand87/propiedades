@@ -17,6 +17,12 @@ import { ImportsService } from './imports.service';
 @UseGuards(EstateGuard)
 export class ImportsController {
   constructor(private imports: ImportsService) {}
+  @Post('processor') processor(
+    @Req() r: { user: Actor },
+    @Body() b: ImportInput,
+  ) {
+    return this.imports.setProcessor(r.user, b);
+  }
   @Get('lcdj/status') lcdjStatus(@Req() r: { user: Actor }) {
     return this.imports.lcdjStatus(r.user);
   }
