@@ -57,7 +57,7 @@ const { DataSource } = require('typeorm'),
     const fixture = (id) => ({
       id,
       status: 'publish',
-      link: `https://lacasadejuana.cl/propiedades-venta/departamento/providencia/qa-${id}/`,
+      link: `https://lacasadejuana.cl/propiedades-venta/${id===900002?'townhouse':'departamento'}/providencia/qa-${id}/`,
       title: { rendered: 'Departamento QA ' + id },
       modified_gmt: '2026-01-01T00:00:00',
       acf: {
@@ -214,7 +214,7 @@ const { DataSource } = require('typeorm'),
     await db.query('UPDATE estate_import_sync_sources SET schedule_enabled=1 WHERE source_id=?',[sourceId]);
     await db.query("UPDATE estate_import_items SET status='paused' WHERE source_id=? AND external_id='discover:rent'",[sourceId]);
     for(let pass=0;pass<2;pass++){await db.query('UPDATE estate_import_runtime SET next_start_at=NULL WHERE id=1');await db.query('UPDATE estate_import_sources SET next_request_at=NULL WHERE id=?',[sourceId]);await scheduled.tick();}
-    const [discovered]=await db.query("SELECT p.publication_status FROM estate_import_sync_items si JOIN estate_import_items i ON i.id=si.item_id JOIN properties p ON p.id=si.property_id WHERE i.source_id=? AND i.external_id='sale:900002'",[sourceId]);check(discovered?.publication_status==='published');
+    const [discovered]=await db.query("SELECT p.publication_status,p.type_id FROM estate_import_sync_items si JOIN estate_import_items i ON i.id=si.item_id JOIN properties p ON p.id=si.property_id WHERE i.source_id=? AND i.external_id='sale:900002'",[sourceId]);check(discovered?.publication_status==='published'&&discovered.type_id==='house');
     const progress=(await scheduled.overview(admin)).sources.find(s=>s.id===sourceId).discovery_progress.find(p=>p.operation==='sale');
     check(progress.order==='newest'&&progress.pages_reviewed===1&&progress.properties_seen===1&&progress.properties_found===1&&progress.complete);
     // An operator repair runs before older ordinary jobs, with the same global slot.

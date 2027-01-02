@@ -155,7 +155,7 @@ export class ImportsService implements OnModuleInit, OnModuleDestroy {
     const installed = await this.syncReady();
     return {
       adapter: 'lcdj-wordpress-v1',
-      property_mapping_version: 2,
+      property_mapping_version: 3,
       installed,
       worker_enabled: this.workerEnabled,
       source: installed
