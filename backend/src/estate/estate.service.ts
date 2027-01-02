@@ -878,6 +878,7 @@ export class EstateService {
     params.push(...filters.params);
     const sorts: Record<string, string> = {
       recent: 'p.featured DESC,p.created_at DESC,p.id',
+      newest: 'COALESCE(p.published_at,p.created_at) DESC,p.id',
       oldest: 'p.created_at ASC,p.id',
       price_asc: 'p.price_amount ASC,p.id',
       price_desc: 'p.price_amount DESC,p.id',
