@@ -6,13 +6,17 @@ Ejecutar completo `database/IMPORTACIONES_PROPIEDADES.sql` únicamente en la BD 
 
 El panel **Administración → Importaciones** permite registrar fuentes, clasificarlas como Por analizar, Shopify, WordPress o A medida, documentar el análisis, pausar fuentes, registrar fichas externas y consultar programación e historial paginados. Solo el administrador puede acceder a sus endpoints.
 
-Por defecto el procesador está apagado. Para habilitar únicamente esta cola en el Web Service NestJS:
+Por defecto el procesador está apagado. El administrador puede encenderlo y apagarlo en **Importaciones → Procesador de cola**. La preferencia se guarda en `estate_import_processor`, persiste al desplegar y se comparte entre las instancias (se lee cada 15 segundos). El control usa revisión para impedir sobrescribir una edición concurrente. La preparación de tablas desde el panel incluye este esquema; también está disponible `database/PROCESADOR_IMPORTACIONES.sql`, que no activa capturas al ejecutarse.
+
+Cuando no hay una preferencia guardada en el panel (`enabled IS NULL`), se hereda esta variable del Web Service NestJS:
 
 ```dotenv
 IMPORTS_WORKER_ENABLED=true
 ```
 
 Guardar como Run time y desplegar después del SQL. No es necesario activar `SCHEDULED_JOBS_ENABLED` ni `INTEGRATIONS_ENABLED`. Mantener las demás integraciones aisladas. Si el worker está apagado, el panel sigue permitiendo preparar fuentes y fichas. El estado y su última señal se muestran en el panel.
+
+El panel actualiza su estado cada 30 segundos y separa propiedades importadas (con anuncio enlazado), publicadas, fichas aún sin importar y tareas de descubrimiento. Las tareas `discover:sale` y `discover:rent` recorren las páginas del catálogo; nunca cuentan como propiedades. Las fichas sin importar pueden incluir anuncios no disponibles o pendientes de completar/validar, no solo capturas que aún no comenzaron.
 
 ## Distribución y límites
 

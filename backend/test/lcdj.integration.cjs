@@ -199,6 +199,11 @@ const { DataSource } = require('typeorm'),
     await service.tick();
     check(requests === count);
     await service.discovery(admin, sourceId);
+    const stats=(await service.overview(admin)).sources.find(s=>s.id===sourceId);
+    check(Number(stats.discovery_tasks)===2);
+    check(Number(stats.total)===Number(stats.properties_registered)+Number(stats.discovery_tasks));
+    const [linked]=await db.query('SELECT COUNT(si.property_id) n FROM estate_import_sync_items si JOIN estate_import_items i ON i.id=si.item_id WHERE i.source_id=?',[sourceId]);
+    check(Number(stats.properties_imported)===Number(linked.n));
     check(
       (await service.details(admin, sourceId)).items.some(
         (i) => i.external_id === 'discover:sale',

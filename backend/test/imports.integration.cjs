@@ -19,6 +19,17 @@ const root=path.resolve(__dirname,'../..');
   const app=module.createNestApplication({logger:false});app.setGlobalPrefix('api');await app.init();
   try {const http=supertest(app.getHttpServer());await http.get('/api/admin/imports').expect(401);await http.get('/api/admin/imports').set('Authorization','Bearer '+jwt.sign({sub:'vendor'},{audience:'estate-session'})).expect(403);await http.get('/api/admin/imports').set('Authorization','Bearer '+jwt.sign({sub:'admin'},{audience:'estate-session'})).expect(200);checks+=3;}finally{await app.close();}
   const overview=await svc.overview(admin);check(overview.sources.some(s=>s.origin==='https://lacasadejuana.cl'&&s.status==='pending'&&!s.adapter_ready));
+  await db.query(fs.readFileSync(path.join(root,'database/PROCESADOR_IMPORTACIONES.sql'),'utf8'));
+  const [processorBefore]=await db.query('SELECT enabled,revision FROM estate_import_processor WHERE id=1');
+  try {
+    await assert.rejects(()=>svc.setProcessor(vendor,{enabled:true,revision:processorBefore.revision}));checks++;
+    await assert.rejects(()=>svc.setProcessor(admin,{enabled:'true',revision:processorBefore.revision}));checks++;
+    const disabled=await svc.setProcessor(admin,{enabled:false,revision:processorBefore.revision});check(!disabled.worker_enabled);
+    check(!(await other.overview(admin)).worker_enabled); // persisted override shared by replicas, despite env=true
+    await assert.rejects(()=>svc.setProcessor(admin,{enabled:true,revision:processorBefore.revision}));checks++;
+    const enabled=await svc.setProcessor(admin,{enabled:true,revision:disabled.processor_revision});check(enabled.worker_enabled);
+    check((await httpService.overview(admin)).worker_enabled); // panel can enable an env=false replica
+  } finally {await db.query('UPDATE estate_import_processor SET enabled=?,revision=? WHERE id=1',[processorBefore.enabled,processorBefore.revision]);await svc.overview(admin);await other.overview(admin);}
   await assert.rejects(()=>svc.overview(vendor));checks++;
   const suffix=crypto.randomUUID().slice(0,8);const base={name:'QA import '+suffix,origin:'https://qa-'+suffix+'.example.com',platform:'shopify',status:'pending',min_gap_seconds:30};
   const created=await svc.saveSource(admin,base);sources.push(created.id);
