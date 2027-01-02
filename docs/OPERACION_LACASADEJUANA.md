@@ -16,6 +16,8 @@ Solo las fichas disponibles y completas se publican. Se crea una identidad técn
 
 Se validan UF, operación venta/arriendo, casa/departamento, dormitorios, baños y superficies. El orden de áreas depende del tipo: departamento útil/total; casa construida/terreno. La comuna se resuelve contra el catálogo chileno por coincidencia inequívoca del slug; los casos ambiguos o no mapeados, como un barrio usado como comuna, quedan sin publicar.
 
+Estacionamientos y bodegas se guardan cuando `detalles_principales` contiene una cantidad explícita (por ejemplo, `4 estac` o `2 estac+1 bod`). `Sin estacionamiento/bodega` se guarda como cero. Las menciones sin cantidad y los estacionamientos de visitas quedan sin especificar. Estos campos usan las columnas existentes y no requieren SQL nuevo. La importación de imágenes sigue limitada a una portada optimizada; no incorpora la galería completa del origen.
+
 ## Sincronización posterior
 
 - `available` + ficha válida: publicar nueva o actualizar la importada, conservando ID, favoritos y consultas. Reintentar no duplica anuncios.

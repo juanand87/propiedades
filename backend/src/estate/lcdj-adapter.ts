@@ -34,6 +34,8 @@ export type LcdjProperty = {
   price_unit: 'UF';
   bedrooms: number;
   bathrooms: number;
+  parking: number | null;
+  storage_rooms: number | null;
   built_area: number;
   usable_area: number | null;
   land_area: number | null;
@@ -65,6 +67,11 @@ export function normalizeLcdj(raw: unknown): LcdjProperty {
   const state = scalar(a._project_meta_status);
   const available = state === 'available' && p.status === 'publish';
   const detail = plain(a.detalles_principales);
+  // Only explicit quantities; "estac+bod" confirms presence, not a count.
+  const parking = detail.match(
+    /\b(\d{1,2})\s*estac(?:ionamientos?)?\b(?![.\s]*(?:de\s*)?visitas?)/i,
+  );
+  const storage = detail.match(/\b(\d{1,2})\s*bod(?:egas?)?\b/i);
   const bed = detail.match(/(?:^|\s)(\d+)\s*d\b/i),
     bath = detail.match(/(?:\+|\s)(\d+)\s*b\b/i),
     area = detail.match(/(\d+(?:[.,]\d+)?)\s*\/\s*(\d+(?:[.,]\d+)?)\s*m[²2]/i);
@@ -110,6 +117,16 @@ export function normalizeLcdj(raw: unknown): LcdjProperty {
     price_unit: 'UF',
     bedrooms: Number(bed?.[1] || 0),
     bathrooms: Number(bath?.[1] || 0),
+    parking: parking
+      ? Number(parking[1])
+      : /\bsin\s+estac(?:ionamientos?)?\b/i.test(detail)
+        ? 0
+        : null,
+    storage_rooms: storage
+      ? Number(storage[1])
+      : /\bsin\s+bod(?:egas?)?\b/i.test(detail)
+        ? 0
+        : null,
     built_area: type === 'house' ? first : second,
     usable_area: type === 'apartment' ? first : null,
     land_area: type === 'house' ? second : null,
